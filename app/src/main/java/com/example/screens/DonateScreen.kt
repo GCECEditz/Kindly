@@ -1,5 +1,6 @@
 package com.example.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -21,21 +23,57 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
 import com.example.Screen
+import com.example.data.*
 import com.example.ui.theme.*
-import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun DonateScreen(
     vm: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val editingId = vm.editingDonationId
+    val isEditMode = editingId != null
+
+    var campaigns by remember { mutableStateOf<List<DonationCampaignItem>>(emptyList()) }
+    var selectedCampaign by remember { mutableStateOf<DonationCampaignItem?>(null) }
+    var isLoadingCampaigns by remember { mutableStateOf(true) }
+
     var amountText by remember { mutableStateOf("") }
-    var donorName by remember { mutableStateOf("Kindly User") }
+    var paymentMethod by remember { mutableStateOf("") } // "fpx", "card", "ewallet"
+    var donorName by remember { mutableStateOf("") } // Default empty for anonymous
     var message by remember { mutableStateOf("") }
-    var selectedCampaign by remember { mutableStateOf(mockCampaigns.first()) }
     var dropdownExpanded by remember { mutableStateOf(false) }
+    var isProcessing by remember { mutableStateOf(false) }
 
     val amount = amountText.toDoubleOrNull() ?: 0.0
+    val isAmountValid = KindlyUtils.validateDonationAmount(amountText)
+    val feeSplit = KindlyUtils.splitFees(amount)
+
+    LaunchedEffect(editingId) {
+        isLoadingCampaigns = true
+        val list = DonationRepository.listCampaigns(KindlyUtils.currentUserUid())
+        campaigns = list
+
+        if (isEditMode && editingId != null) {
+            val existing = DonationRepository.getDonationById(editingId)
+            if (existing != null) {
+                amountText = String.format(java.util.Locale.US, "%.2f", existing.amount)
+                paymentMethod = existing.paymentMethod
+                donorName = existing.donorDisplayName ?: ""
+                message = existing.personalMessage ?: ""
+                selectedCampaign = list.find { it.ngoId == existing.ngoId } ?: list.firstOrNull()
+            }
+        } else {
+            val preSelectedId = vm.selectedDonationNgoId
+            val match = if (preSelectedId != null) list.find { it.ngoId == preSelectedId } else null
+            selectedCampaign = match ?: list.firstOrNull()
+        }
+        isLoadingCampaigns = false
+    }
 
     Column(
         modifier = modifier
@@ -50,7 +88,10 @@ fun DonateScreen(
                 .padding(horizontal = 15.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { vm.navigateBack() }) {
+            IconButton(onClick = {
+                vm.editingDonationId = null
+                vm.navigateBack()
+            }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
@@ -59,7 +100,7 @@ fun DonateScreen(
             }
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "MAKE A DONATION",
+                text = if (isEditMode) "EDIT DONATION" else "MAKE A DONATION",
                 fontFamily = GoogleSans,
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
@@ -69,421 +110,644 @@ fun DonateScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // CHOOSE A CAMPAIGN section
-        Text(
-            text = "CHOOSE A CAMPAIGN",
-            fontFamily = GoogleSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = KindlyInk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        ) {
-            OutlinedButton(
-                onClick = { dropdownExpanded = true },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, KindlyInk),
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White)
+        if (isLoadingCampaigns) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = selectedCampaign.title,
-                    fontFamily = GoogleSans,
-                    color = KindlyInk,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Start
-                )
-                Text(
-                    text = "▼",
-                    color = KindlyInk,
-                    fontSize = 12.sp
-                )
+                CircularProgressIndicator(color = KindlyTeal)
             }
+        } else {
+            // CHOOSE A CAMPAIGN section
+            Text(
+                text = "CHOOSE A CAMPAIGN",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
 
-            DropdownMenu(
-                expanded = dropdownExpanded,
-                onDismissRequest = { dropdownExpanded = false },
-                modifier = Modifier.background(Color.White)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
             ) {
-                mockCampaigns.forEach { campaign ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = campaign.title,
-                                fontFamily = GoogleSans,
-                                color = KindlyInk,
-                                fontWeight = if (campaign.id == selectedCampaign.id) FontWeight.Bold else FontWeight.Normal
-                            )
-                        },
-                        onClick = {
-                            selectedCampaign = campaign
-                            dropdownExpanded = false
-                        }
-                    )
-                }
-            }
-        }
-
-        Text(
-            text = "by ${selectedCampaign.ngoName}",
-            fontFamily = GoogleSans,
-            fontSize = 12.sp,
-            color = KindlySage,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // DONATION AMOUNT (RM) section
-        Text(
-            text = "DONATION AMOUNT (RM)",
-            fontFamily = GoogleSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = KindlyInk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        val quickAmounts = listOf("10.00" to "RM 10", "25.00" to "RM 25", "50.00" to "RM 50", "100.00" to "RM 100")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            quickAmounts.forEach { (valStr, label) ->
-                val isSelected = (amountText == valStr)
-                if (isSelected) {
-                    Button(
-                        onClick = { amountText = valStr },
-                        colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                        shape = RoundedCornerShape(10.dp)
+                if (isEditMode) {
+                    // Campaign cannot be changed in edit mode
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, KindlyMist),
+                        color = Color.White
                     ) {
                         Text(
-                            text = label,
+                            text = selectedCampaign?.title ?: "Selected Campaign",
                             fontFamily = GoogleSans,
+                            color = KindlyInk,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = Color.White
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         )
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { amountText = valStr },
-                        border = BorderStroke(1.dp, KindlyMist),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp),
-                        shape = RoundedCornerShape(10.dp)
+                        onClick = { dropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, KindlyInk),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White)
                     ) {
                         Text(
-                            text = label,
+                            text = selectedCampaign?.title ?: "Select Campaign",
+                            fontFamily = GoogleSans,
+                            color = KindlyInk,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Start
+                        )
+                        Text(
+                            text = "▼",
+                            color = KindlyInk,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = dropdownExpanded,
+                        onDismissRequest = { dropdownExpanded = false },
+                        modifier = Modifier.background(Color.White)
+                    ) {
+                        campaigns.forEach { campaign ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = campaign.title,
+                                        fontFamily = GoogleSans,
+                                        color = KindlyInk,
+                                        fontWeight = if (campaign.ngoId == selectedCampaign?.ngoId) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    selectedCampaign = campaign
+                                    dropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            selectedCampaign?.let { campaign ->
+                Text(
+                    text = "by ${campaign.ngoName}",
+                    fontFamily = GoogleSans,
+                    fontSize = 12.sp,
+                    color = KindlySage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // DONATION AMOUNT (RM) section
+            Text(
+                text = "DONATION AMOUNT (RM)",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val quickAmounts = listOf("5.00" to "RM 5", "10.00" to "RM 10", "20.00" to "RM 20", "50.00" to "RM 50", "100.00" to "RM 100")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quickAmounts.forEach { (valStr, label) ->
+                    val isSelected = (amountText == valStr)
+                    if (isSelected) {
+                        Button(
+                            onClick = { amountText = valStr },
+                            colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { amountText = valStr },
+                            border = BorderStroke(1.dp, KindlyMist),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = KindlyInk
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { newValue ->
+                    if (newValue.all { it.isDigit() || it == '.' }) {
+                        amountText = newValue
+                    }
+                },
+                label = {
+                    Text(
+                        text = "Enter a custom amount (RM)",
+                        fontFamily = GoogleSans,
+                        color = KindlySage
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = if (amountText.isNotEmpty() && !isAmountValid) KindlyCoral else KindlyInk,
+                    unfocusedBorderColor = if (amountText.isNotEmpty() && !isAmountValid) KindlyCoral else KindlyMist,
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            if (amountText.isNotEmpty() && !isAmountValid) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Enter a valid amount up to 2 decimal places.",
+                    fontFamily = GoogleSans,
+                    fontSize = 12.sp,
+                    color = KindlyCoral,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // PAYMENT METHOD section
+            Text(
+                text = "PAYMENT METHOD",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val paymentMethods = listOf(
+                "fpx" to "FPX",
+                "card" to "Card",
+                "ewallet" to "E-wallet"
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                paymentMethods.forEach { (code, label) ->
+                    val isSelected = (paymentMethod == code)
+                    if (isSelected) {
+                        Button(
+                            onClick = { paymentMethod = code },
+                            colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { paymentMethod = code },
+                            border = BorderStroke(1.dp, KindlyMist),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = KindlyInk
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // YOUR DETAILS section
+            Text(
+                text = "YOUR DETAILS",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = donorName,
+                onValueChange = { donorName = it },
+                label = {
+                    Text(
+                        text = "Display name (optional)",
+                        fontFamily = GoogleSans,
+                        color = KindlySage
+                    )
+                },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = KindlyInk,
+                    unfocusedBorderColor = KindlyMist,
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            Text(
+                text = "Leave blank to donate anonymously.",
+                fontFamily = GoogleSans,
+                fontSize = 12.sp,
+                color = KindlySage,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // MESSAGE TO THE NGO (OPTIONAL) section
+            Text(
+                text = "MESSAGE TO THE NGO (OPTIONAL)",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = message,
+                onValueChange = { message = it },
+                label = {
+                    Text(
+                        text = "Write an encouraging message...",
+                        fontFamily = GoogleSans,
+                        color = KindlySage
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = KindlyInk,
+                    unfocusedBorderColor = KindlyMist,
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // DONATION SUMMARY section
+            Text(
+                text = "DONATION SUMMARY",
+                fontFamily = GoogleSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = KindlyInk,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, KindlyMist),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Campaign",
+                                fontFamily = GoogleSans,
+                                fontSize = 12.sp,
+                                color = KindlySage
+                            )
+                            Text(
+                                text = selectedCampaign?.title ?: "",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = KindlyInk,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1.5f)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "You donate",
+                                fontFamily = GoogleSans,
+                                fontSize = 12.sp,
+                                color = KindlySage
+                            )
+                            Text(
+                                text = KindlyUtils.formatRm(amount),
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = KindlyInk
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "NGO receives (95%)",
+                                fontFamily = GoogleSans,
+                                fontSize = 12.sp,
+                                color = KindlySage
+                            )
+                            Text(
+                                text = KindlyUtils.formatRm(feeSplit.ngoShare),
+                                fontFamily = GoogleSans,
+                                fontSize = 13.sp,
+                                color = Color.Black
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Platform fee (5%, borne by NGO)",
+                                fontFamily = GoogleSans,
+                                fontSize = 12.sp,
+                                color = KindlySage
+                            )
+                            Text(
+                                text = KindlyUtils.formatRm(feeSplit.platformFee),
+                                fontFamily = GoogleSans,
+                                fontSize = 13.sp,
+                                color = Color.Black
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "You pay exactly ${KindlyUtils.formatRm(amount)} — Kindly never adds charges for donors.",
                             fontFamily = GoogleSans,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = KindlyInk
+                            color = KindlyTeal
                         )
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        OutlinedTextField(
-            value = amountText,
-            onValueChange = { newValue ->
-                if (newValue.all { it.isDigit() || it == '.' }) {
-                    amountText = newValue
-                }
-            },
-            label = {
-                Text(
-                    text = "Enter a custom amount (RM)",
-                    fontFamily = GoogleSans,
-                    color = KindlySage
-                )
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = KindlyInk,
-                unfocusedBorderColor = KindlyMist,
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(12.dp)
-        )
+            val isFormValid = isAmountValid && paymentMethod.isNotBlank() && selectedCampaign != null && !isProcessing
 
-        Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = {
+                    val currentCampaign = selectedCampaign ?: return@Button
+                    if (!isFormValid) return@Button
+                    isProcessing = true
 
-        // YOUR DETAILS section
-        Text(
-            text = "YOUR DETAILS",
-            fontFamily = GoogleSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = KindlyInk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+                    scope.launch {
+                        if (isEditMode && editingId != null) {
+                            // Edit mode: re-check status first
+                            val current = DonationRepository.getDonationById(editingId)
+                            if (current == null || current.status != Statuses.Donation.PENDING) {
+                                Toast.makeText(context, "Only pending donations can be edited.", Toast.LENGTH_SHORT).show()
+                                vm.editingDonationId = null
+                                isProcessing = false
+                                vm.navigateBack()
+                                return@launch
+                            }
 
-        OutlinedTextField(
-            value = donorName,
-            onValueChange = { donorName = it },
-            label = {
-                Text(
-                    text = "Display name (optional)",
-                    fontFamily = GoogleSans,
-                    color = KindlySage
-                )
-            },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = KindlyInk,
-                unfocusedBorderColor = KindlyMist,
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(12.dp)
-        )
+                            val success = DonationRepository.updateEditableFields(
+                                id = editingId,
+                                amount = amount,
+                                paymentMethod = paymentMethod,
+                                personalMessage = message,
+                                donorDisplayName = donorName
+                            )
 
-        Text(
-            text = "Leave blank to donate anonymously.",
-            fontFamily = GoogleSans,
-            fontSize = 12.sp,
-            color = KindlySage,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-        )
+                            if (success) {
+                                Toast.makeText(context, "Donation updated", Toast.LENGTH_SHORT).show()
+                                vm.editingDonationId = null
+                                isProcessing = false
+                                vm.navigateBack()
+                            } else {
+                                Toast.makeText(context, "Failed to update donation.", Toast.LENGTH_SHORT).show()
+                                isProcessing = false
+                            }
+                        } else {
+                            // Create mode
+                            val donorId = KindlyUtils.currentUserUid()
+                            val pendingId = DonationRepository.insertPendingDonation(
+                                donorId = donorId,
+                                ngoId = currentCampaign.ngoId,
+                                amount = amount,
+                                paymentMethod = paymentMethod,
+                                personalMessage = message,
+                                donorDisplayName = donorName
+                            )
 
-        Spacer(modifier = Modifier.height(20.dp))
+                            if (pendingId == null) {
+                                Toast.makeText(context, "Failed to initiate donation. Please try again.", Toast.LENGTH_SHORT).show()
+                                isProcessing = false
+                                return@launch
+                            }
 
-        // MESSAGE TO THE NGO (OPTIONAL) section
-        Text(
-            text = "MESSAGE TO THE NGO (OPTIONAL)",
-            fontFamily = GoogleSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = KindlyInk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+                            val pendingDonation = DonationRepository.getDonationById(pendingId)
+                            if (pendingDonation == null) {
+                                Toast.makeText(context, "Failed to retrieve pending donation.", Toast.LENGTH_SHORT).show()
+                                isProcessing = false
+                                return@launch
+                            }
 
-        OutlinedTextField(
-            value = message,
-            onValueChange = { message = it },
-            label = {
-                Text(
-                    text = "Write an encouraging message...",
-                    fontFamily = GoogleSans,
-                    color = KindlySage
-                )
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = KindlyInk,
-                unfocusedBorderColor = KindlyMist,
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(12.dp)
-        )
+                            val gateway: PaymentGatewayService = SandboxPaymentGateway()
+                            val result = gateway.authorize(pendingDonation)
 
-        Spacer(modifier = Modifier.height(20.dp))
+                            if (result.success) {
+                                val split = KindlyUtils.splitFees(amount)
+                                DonationRepository.confirmDonation(pendingId, split.platformFee, split.ngoShare)
+                                val confirmedDonation = DonationRepository.getDonationById(pendingId) ?: pendingDonation
 
-        // DONATION SUMMARY section
-        Text(
-            text = "DONATION SUMMARY",
-            fontFamily = GoogleSans,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = KindlyInk,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+                                val txn = PaymentTransaction(
+                                    paymentId = java.util.UUID.randomUUID().toString(),
+                                    donationId = pendingId,
+                                    gatewayReference = result.gatewayReference,
+                                    amount = amount,
+                                    gatewayFee = result.gatewayFee,
+                                    paymentStatus = "success",
+                                    processedAt = java.time.Instant.now().toString(),
+                                    createdAt = java.time.Instant.now().toString()
+                                )
+                                DonationRepository.insertPaymentTransaction(txn)
+                                KindlyUtils.logActivity(donorId, "DONATION CONFIRMED", "${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}", "DONATION")
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-        ) {
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, KindlyMist),
-                modifier = Modifier.fillMaxWidth()
+                                vm.lastDonation = confirmedDonation
+                                vm.lastPaymentTransaction = txn
+                                vm.lastDonationNgoName = currentCampaign.ngoName
+                                vm.lastDonationCampaignTitle = currentCampaign.title
+                                vm.selectedDonationNgoId = null
+
+                                isProcessing = false
+                                vm.navigateTo(Screen.PaymentResult)
+                            } else {
+                                DonationRepository.updateDonationStatus(pendingId, Statuses.Donation.FAILED)
+                                val failedDonation = DonationRepository.getDonationById(pendingId) ?: pendingDonation
+
+                                val ref = if (result.gatewayReference.isNotBlank()) result.gatewayReference else "KN-" + java.time.Instant.now().toEpochMilli()
+                                val txn = PaymentTransaction(
+                                    paymentId = java.util.UUID.randomUUID().toString(),
+                                    donationId = pendingId,
+                                    gatewayReference = ref,
+                                    amount = amount,
+                                    gatewayFee = result.gatewayFee,
+                                    paymentStatus = "failed",
+                                    processedAt = java.time.Instant.now().toString(),
+                                    createdAt = java.time.Instant.now().toString()
+                                )
+                                DonationRepository.insertPaymentTransaction(txn)
+
+                                vm.lastDonation = failedDonation
+                                vm.lastPaymentTransaction = txn
+                                vm.lastDonationNgoName = currentCampaign.ngoName
+                                vm.lastDonationCampaignTitle = currentCampaign.title
+                                vm.selectedDonationNgoId = null
+
+                                isProcessing = false
+                                vm.navigateTo(Screen.PaymentResult)
+                            }
+                        }
+                    }
+                },
+                enabled = isFormValid,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KindlyTeal,
+                    disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(48.dp),
+                shape = RoundedCornerShape(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Campaign",
-                            fontFamily = GoogleSans,
-                            fontSize = 12.sp,
-                            color = KindlySage
-                        )
-                        Text(
-                            text = selectedCampaign.title,
-                            fontFamily = GoogleSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = KindlyInk,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.weight(1.5f)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "You donate",
-                            fontFamily = GoogleSans,
-                            fontSize = 12.sp,
-                            color = KindlySage
-                        )
-                        Text(
-                            text = "RM ${String.format(Locale.US, "%.2f", amount)}",
-                            fontFamily = GoogleSans,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = KindlyInk
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "NGO receives (95%)",
-                            fontFamily = GoogleSans,
-                            fontSize = 12.sp,
-                            color = KindlySage
-                        )
-                        Text(
-                            text = "RM ${String.format(Locale.US, "%.2f", amount * 0.95)}",
-                            fontFamily = GoogleSans,
-                            fontSize = 13.sp,
-                            color = Color.Black
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Platform fee (5%, borne by the NGO)",
-                            fontFamily = GoogleSans,
-                            fontSize = 12.sp,
-                            color = KindlySage
-                        )
-                        Text(
-                            text = "RM ${String.format(Locale.US, "%.2f", amount * 0.05)}",
-                            fontFamily = GoogleSans,
-                            fontSize = 13.sp,
-                            color = Color.Black
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
+                if (isProcessing) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                } else {
                     Text(
-                        text = "You pay exactly RM ${String.format(Locale.US, "%.2f", amount)} — Kindly never adds charges for donors.",
+                        text = if (isEditMode) "SAVE CHANGES" else "PROCEED TO PAYMENT",
                         fontFamily = GoogleSans,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = KindlyTeal
+                        fontSize = 15.sp,
+                        color = Color.White
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(32.dp))
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = { vm.navigateTo(Screen.PaymentResult) },
-            enabled = amount > 0.0,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = KindlyTeal,
-                disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .height(48.dp),
-            shape = RoundedCornerShape(10.dp)
-        ) {
-            Text(
-                text = "PROCEED TO PAYMENT",
-                fontFamily = GoogleSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = Color.White
-            )
-        }
-
-        Text(
-            text = "Payment gateway integration comes later — this button previews the receipt screen for now.",
-            fontFamily = GoogleSans,
-            fontSize = 12.sp,
-            color = KindlySage,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
     }
 }

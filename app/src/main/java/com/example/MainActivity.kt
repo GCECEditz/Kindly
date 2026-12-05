@@ -19,7 +19,12 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.screens.KindlyBottomBar
 import com.example.screens.SignInUpScreen
@@ -39,6 +44,7 @@ import com.example.screens.ProposalsScreen
 import com.example.screens.ProposalEditorScreen
 import com.example.screens.RegisterScreen
 import com.example.screens.EditProfileScreen
+import com.example.data.Statuses
 import com.example.ui.theme.KindlyTeal
 import com.example.ui.theme.MyApplicationTheme
 
@@ -121,6 +127,24 @@ class MainActivity : ComponentActivity() {
                                 currentScreen = vm.currentScreen,
                                 onNavigate = { screen -> vm.navigateTo(screen) },
                             )
+                        }
+                    },
+                    floatingActionButton = {
+                        if (showBottomBar && vm.currentScreen != Screen.AskAi) {
+                            FloatingActionButton(
+                                onClick = {
+                                    vm.currentAiContextType = Statuses.Ai.CONTEXT_GENERAL
+                                    vm.loadAiContext(Statuses.Ai.CONTEXT_GENERAL)
+                                    vm.navigateTo(Screen.AskAi)
+                                },
+                                containerColor = KindlyTeal,
+                                contentColor = Color.White
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChatBubble,
+                                    contentDescription = "Open AI Assistant"
+                                )
+                            }
                         }
                     }
                 ) { innerPadding ->

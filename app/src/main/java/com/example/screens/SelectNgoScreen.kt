@@ -4,6 +4,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,10 +39,9 @@ fun SelectNgoScreen(
     vm: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current // needed to display toasts and start intents
-    var searchQuery by remember { mutableStateOf("") } // holds current search text
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
     val filteredNgos = vm.ngos.filter { it.name.contains(searchQuery, ignoreCase = true) }
-    // case-insensitive NGO list filter
 
     Column(
         modifier = modifier
@@ -111,6 +111,11 @@ fun SelectNgoScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable {
+                            vm.selectedNgoId = ngo.id
+                            vm.editingProposalId = null
+                            vm.navigateTo(Screen.ProposalEditor)
+                        }
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -142,7 +147,7 @@ fun SelectNgoScreen(
                             fontSize = 16.sp,
                             color = KindlyInk,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis // ...
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = ngo.description,
@@ -159,7 +164,6 @@ fun SelectNgoScreen(
                         IconButton(
                             onClick = {
                                 vm.activeProposalNgoId = if (vm.activeProposalNgoId == ngo.id) null else ngo.id
-                                // if opened close, else open
                             }
                         ) {
                             Icon(
@@ -180,7 +184,7 @@ fun SelectNgoScreen(
                                 onClick = {
                                     vm.activeProposalNgoId = null
                                     try {
-                                        val intent = Intent(Intent.ACTION_VIEW, ngo.website.toUri()) // describes content of Intent
+                                        val intent = Intent(Intent.ACTION_VIEW, ngo.website.toUri())
                                         context.startActivity(intent)
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
@@ -197,7 +201,8 @@ fun SelectNgoScreen(
                                     } catch (e: Exception) {
                                         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
                                     }
-                                    editorDraft = null
+                                    vm.selectedNgoId = ngo.id
+                                    vm.editingProposalId = null
                                     vm.navigateTo(Screen.ProposalEditor)
                                 }
                             )
@@ -211,7 +216,9 @@ fun SelectNgoScreen(
         // Primary Action Prepare Proposal Button at the bottom
         Button(
             onClick = {
-                editorDraft = null
+                val defaultNgo = filteredNgos.firstOrNull() ?: vm.ngos.first()
+                vm.selectedNgoId = defaultNgo.id
+                vm.editingProposalId = null
                 vm.navigateTo(Screen.ProposalEditor)
             },
             colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),

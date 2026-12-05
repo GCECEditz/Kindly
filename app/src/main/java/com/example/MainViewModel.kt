@@ -20,6 +20,9 @@ import com.google.api.services.sheets.v4.model.ValueRange
 import com.example.model.ChatMessage
 import com.example.model.GoogleSheetObject
 import com.example.model.UserSheetAssociation
+import com.example.data.AiTranscriptRepository
+import com.example.data.Statuses
+import com.example.data.KindlyUtils
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +31,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import com.example.model.FundraisingProgress
@@ -147,6 +154,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _backStack = mutableStateListOf(Screen.SignInUp)
     val currentScreen: Screen get() = _backStack.lastOrNull() ?: Screen.SignInUp
 
+    fun navigateTo(screen: Screen) {
+        if (_backStack.lastOrNull() != screen) {
+            _backStack.add(screen)
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        if (_backStack.size > 1) {
+            _backStack.removeAt(_backStack.lastIndex)
+            return true
+        }
+        return false
+    }
+
+    fun handleGoogleSignIn(email: String) {
+        Log.d("MainViewModel", "Handling Google Sign-In for: $email")
+        authError = null
+        if (email.trim().endsWith(".edu.my", ignoreCase = true)) {
+            Log.d("MainViewModel", "Email suffix check passed")
+            loggedInEmail = email.trim()
+            isLoggedIn = true
+
+            prefs.edit()
+                .putBoolean(KEY_LOGGED_IN, true)
+                .putString(KEY_EMAIL, email.trim())
+                .putString(KEY_DISPLAY_NAME, loggedInDisplayName)
+                .apply()
+
+            loadFeedItems()
+
+            navigateTo(Screen.Home)
+        } else {
+            authError = "Access denied. Please sign in with a university Google Workspace account (*.edu.my)."
+        }
+    }
+
+    fun logout() {
+        isLoggedIn = false
+        loggedInEmail = ""
+        loggedInDisplayName = ""
+        authError = null
+        googleCredential = null
+
+        prefs.edit().clear().apply()
+
+        _backStack.clear()
+        _backStack.add(Screen.SignInUp)
+    }
+
     // --- Auth State ---
     var isLoggedIn by mutableStateOf(value = false)
     var loggedInEmail by mutableStateOf("")
@@ -241,6 +297,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var selectedNgo by mutableStateOf<Ngo>(ngos.first())
 
+    var selectedNgoId by mutableStateOf<String?>(null)
+    var selectedProposalId by mutableStateOf<String?>(null)
+    var editingProposalId by mutableStateOf<String?>(null)
+    var selectedDonationNgoId by mutableStateOf<String?>(null)
+    var editingDonationId by mutableStateOf<String?>(null)
+
+    // Donation result state for PaymentResultScreen
+    var lastDonation by mutableStateOf<com.example.data.Donation?>(null)
+    var lastPaymentTransaction by mutableStateOf<com.example.data.PaymentTransaction?>(null)
+    var lastDonationNgoName by mutableStateOf<String>("")
+    var lastDonationCampaignTitle by mutableStateOf<String>("")
+
+
+
     // QR / FUNDRAISING PROGRESS
 
     // Total money raised by EVERY user for selected NGO
@@ -301,202 +371,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // =======================================================
     // SIMULATE QR DONATION
     // =======================================================
-    fun simulateQrDonation(): Double {
+    suspend fun simulateQrDonation(ngoId: String, ngoName: String): Double = withContext(Dispatchers.IO) {
+        val donationAmount = (5..50).random().toDouble()
+        val userId = com.example.data.KindlyUtils.currentUserUid()
+        val split = com.example.data.KindlyUtils.splitFees(donationAmount)
+        val now = java.time.Instant.now()
+        val nowStr = now.toString()
+        val donationId = java.util.UUID.randomUUID().toString()
 
-        // Generate RM5 - RM50
-        val donationAmount =
-            (5..50).random().toDouble()
-
-        val ngoId =
-            selectedNgo.id
-
-        val userId =
-            loggedInEmail.trim()
-
-        val currentGoal =
-            qrGoalAmount
-
-        val currentQrContent =
-            qrContent
-
-
-        // Increase current displayed progress
-        qrRaisedAmount += donationAmount
-
-        // Increase current user's contribution
-        qrMyDonation += donationAmount
-
-
-        // ===================================================
-        // SAVE INTO SESSION MEMORY
-        // ===================================================
-
-        qrSessionRaisedAmounts[ngoId] =
-            qrRaisedAmount
-
-        qrSessionMyDonations[ngoId] =
-            qrMyDonation
-
-        qrSessionGoalAmounts[ngoId] =
-            qrGoalAmount
-
-        qrSessionContents[ngoId] =
-            qrContent
-
-        qrLoadedNgoIds.add(
-            ngoId
+        val confirmedDonation = com.example.data.Donation(
+            donationId = donationId,
+            donorId = userId,
+            ngoId = ngoId,
+            amount = donationAmount,
+            personalMessage = "QR Simulation Donation",
+            paymentMethod = "qr_sim",
+            donorDisplayName = null,
+            status = com.example.data.Statuses.Donation.CONFIRMED,
+            platformFee = split.platformFee,
+            ngoShare = split.ngoShare,
+            expiresAt = null,
+            createdAt = nowStr,
+            updatedAt = nowStr
         )
 
+        try {
+            SupabaseClient.client.postgrest.from("DONATIONS").insert(confirmedDonation)
 
-        // Dashboard simulation
-        fundsRaised += donationAmount
-        donorsReached += 1
+            val ref = "QR-" + now.toEpochMilli()
+            val amountBd = java.math.BigDecimal.valueOf(donationAmount).setScale(2, java.math.RoundingMode.HALF_UP)
+            val calculatedFee = amountBd.multiply(java.math.BigDecimal("0.01")).setScale(2, java.math.RoundingMode.HALF_UP)
+            val gatewayFee = maxOf(1.00, calculatedFee.toDouble())
 
+            val txn = com.example.data.PaymentTransaction(
+                paymentId = java.util.UUID.randomUUID().toString(),
+                donationId = donationId,
+                gatewayReference = ref,
+                amount = donationAmount,
+                gatewayFee = gatewayFee,
+                paymentStatus = "success",
+                processedAt = nowStr,
+                createdAt = nowStr
+            )
+            SupabaseClient.client.postgrest.from("PAYMENT_TRANSACTIONS").insert(txn)
 
-        // Feed notification
-        val donationMessage =
-            "RM ${
-                String.format(
-                    java.util.Locale.US,
-                    "%.2f",
-                    donationAmount
-                )
-            } DONATED TO ${selectedNgo.name.uppercase()}"
+            com.example.data.DonationRepository.recomputeNgoTotals(userId)
+            com.example.data.KindlyUtils.logActivity(userId, "DONATION CONFIRMED", "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName", "DONATION")
 
+            // Dashboard simulation update
+            fundsRaised += donationAmount
+            donorsReached += 1
+            val donationMessage = "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
+            addFeedNotification(donationMessage)
 
-        addFeedNotification(
-            donationMessage
-        )
-
-
-        // ===================================================
-        // SAVE DONATION TO SUPABASE
-        // ===================================================
-
-        if (userId.isNotBlank()) {
-
-            viewModelScope.launch {
-
-                try {
-
-                    // Check whether this user already has
-                    // a fundraising record for this NGO
-                    val userRecords =
-                        withContext(Dispatchers.IO) {
-
-                            SupabaseClient.client
-                                .postgrest["FundraisingProgress"]
-                                .select {
-
-                                    filter {
-
-                                        eq(
-                                            "ngo_id",
-                                            ngoId
-                                        )
-
-                                        eq(
-                                            "user_id",
-                                            userId
-                                        )
-                                    }
-                                }
-                                .decodeList<FundraisingProgress>()
-                        }
-
-
-                    if (userRecords.isNotEmpty()) {
-
-                        // User already has a row.
-                        // Add this donation to their existing amount.
-                        val existingAmount =
-                            userRecords.sumOf {
-                                it.raised_amount
-                            }
-
-                        val newAmount =
-                            existingAmount +
-                                    donationAmount
-
-
-                        withContext(Dispatchers.IO) {
-
-                            SupabaseClient.client
-                                .postgrest["FundraisingProgress"]
-                                .update(
-                                    {
-                                        set(
-                                            "raised_amount",
-                                            newAmount
-                                        )
-                                    }
-                                ) {
-
-                                    filter {
-
-                                        eq(
-                                            "ngo_id",
-                                            ngoId
-                                        )
-
-                                        eq(
-                                            "user_id",
-                                            userId
-                                        )
-                                    }
-                                }
-                        }
-
-                    } else {
-
-                        // No row for this user yet.
-                        // Create a new one.
-                        val newRecord =
-                            FundraisingProgress(
-                                ngo_id =
-                                    ngoId,
-
-                                raised_amount =
-                                    donationAmount,
-
-                                goal_amount =
-                                    currentGoal,
-
-                                qr_content =
-                                    currentQrContent,
-
-                                user_id =
-                                    userId
-                            )
-
-
-                        withContext(Dispatchers.IO) {
-
-                            SupabaseClient.client
-                                .postgrest["FundraisingProgress"]
-                                .insert(
-                                    newRecord
-                                )
-                        }
-                    }
-
-
-                } catch (e: Exception) {
-
-                    Log.e(
-                        "QR_DONATION",
-                        "Failed to save donation",
-                        e
-                    )
-
-                    qrError =
-                        "Donation shown, but failed to save to Supabase."
-                }
-            }
+            donationAmount
+        } catch (e: Exception) {
+            Log.e("QR_DONATION", "Failed simulateQrDonation", e)
+            0.0
         }
-
-
-        return donationAmount
     }
 
     private fun setDefaultQrProgress(ngoId: String) {
@@ -762,8 +694,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Active dropdowns
     var activeProposalNgoId by mutableStateOf<String?>(null)
 
-    // Proposals State
-    val proposals = mutableStateListOf<Proposal>()
+
 
     // Budgets State
 
@@ -773,13 +704,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Ask AI Chat State ---------------------------------------------------------------------------
     private val _isAiLoading = MutableStateFlow(false)
     private val _chatText = MutableStateFlow<String>("")
-    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList()    )
+    private val _chatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
 
     val aiChatMessages: StateFlow<List<ChatMessage>> = _chatMessages.asStateFlow()
     val aiChatText: StateFlow<String> = _chatText.asStateFlow()
     val isAiLoading = _isAiLoading.asStateFlow()
 
+    var currentAiContextType by mutableStateOf(Statuses.Ai.CONTEXT_GENERAL)
+    var currentAiConversationId by mutableStateOf<String?>(null)
+
     fun onChatTextChange(value: String) { _chatText.value = value }
+
+    fun loadAiContext(contextType: String) {
+        currentAiContextType = contextType
+        viewModelScope.launch {
+            val userId = KindlyUtils.currentUserUid()
+            val convId = AiTranscriptRepository.ensureConversation(userId, contextType)
+            currentAiConversationId = convId
+            val rawMessages = AiTranscriptRepository.getRecentMessages(convId, limit = 50)
+            val chatMessages = rawMessages.map { msg ->
+                val isUser = msg.sender == Statuses.Ai.SENDER_USER
+                ChatMessage(
+                    id = msg.messageId,
+                    text = msg.messageText,
+                    isUser = isUser,
+                    senderName = if (isUser) (loggedInDisplayName.ifBlank { "Kindly User" }) else "Kindly AI",
+                    initials = if (isUser) userInitials else "AI",
+                    timestamp = formatMessageTimestamp(msg.createdAt)
+                )
+            }
+            _chatMessages.value = chatMessages
+        }
+    }
+
+    private fun formatMessageTimestamp(isoString: String?): String {
+        if (isoString.isNullOrBlank()) return LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM-dd HH:mm"))
+        return try {
+            val instant = Instant.parse(isoString)
+            val formatter = DateTimeFormatter.ofPattern("MMM-dd HH:mm", java.util.Locale.US).withZone(ZoneId.systemDefault())
+            formatter.format(instant)
+        } catch (e: Exception) {
+            isoString.take(16)
+        }
+    }
 
     // Budget Screen States  -----------------------------------------------------------------------
 
@@ -823,141 +790,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onSelectedBudgetChange(value: Budget?) { _selected_budget.value = value }
     fun onSheetLinkChange(value: String) { _sheets_link.value = value}
 
-    // Proposal Custom Form
-    var proposalTitleInput by mutableStateOf("")
-    var proposalContentInput by mutableStateOf("")
-    var proposalDocsLink by mutableStateOf("")
-    var showEditProposalDialog by mutableStateOf(false)
-    var activeEditingProposal by mutableStateOf<Proposal?>(null)
 
-    // --- Actions ---
-
-    fun navigateTo(screen: Screen) {
-        if (_backStack.lastOrNull() != screen) {
-            _backStack.add(screen)
-        }
-    }
-
-    fun navigateBack(): Boolean {
-        if (currentScreen == Screen.AskAi) {
-            resetAiPromptIfPending()
-        }
-        if (_backStack.size > 1) {
-            _backStack.removeAt(_backStack.lastIndex)
-            return true
-        }
-        return false
-    }
-
-    fun handleGoogleSignIn(email: String) {
-        Log.d("MainViewModel", "Handling Google Sign-In for: $email")
-        authError = null
-        if (email.trim().endsWith(".edu.my", ignoreCase = true)) {
-            Log.d("MainViewModel", "Email suffix check passed")
-            loggedInEmail = email.trim()
-            isLoggedIn = true
-
-            prefs.edit()
-                .putBoolean(KEY_LOGGED_IN, true)
-                .putString(KEY_EMAIL, email.trim())
-                .putString(KEY_DISPLAY_NAME, loggedInDisplayName)
-                .apply()
-
-            loadFeedItems()
-
-            navigateTo(Screen.Home)
-        } else {
-            authError = "Access denied. Please sign in with a university Google Workspace account (*.edu.my)."
-        }
-    }
-
-    fun logout() {
-        // Local logout - clears session and preferences
-        isLoggedIn = false
-        loggedInEmail = ""
-        loggedInDisplayName = ""
-        authError = null
-        proposalDocsLink = ""
-        googleCredential = null
-
-        prefs.edit().clear().apply()
-
-        _backStack.clear()
-        _backStack.add(Screen.SignInUp)
-    }
-
-    fun prepareNewProposal(ngo: Ngo) {
-        selectedNgo = ngo
-        proposalDocsLink = ""
-        val existing = proposals.find { it.ngoId == ngo.id }
-        if (existing != null) {
-            proposalTitleInput = existing.title
-            proposalContentInput = existing.content
-            proposalDocsLink = existing.docsLink
-            activeEditingProposal = existing
-        } else {
-            proposalTitleInput = "University-NGO Collaboration with ${ngo.name}"
-            proposalContentInput = "This proposal establishes cooperation between university volunteers and ${ngo.name} to carry out localized fundraising drives supporting their noble societal causes in compliance with SDG 17."
-            activeEditingProposal = null
-        }
-        showEditProposalDialog = true
-    }
-
-    fun saveProposal(title: String, content: String, docsLink: String) {
-        val editing = activeEditingProposal
-        if (editing != null) {
-            // Update existing
-            val idx = proposals.indexOfFirst { it.id == editing.id }
-            if (idx != -1) {
-                proposals[idx] = editing.copy(title = title, content = content, docsLink = docsLink)
-            }
-        } else {
-            // Create new
-            val newProp = Proposal(
-                id = "prop_${UUID.randomUUID()}",
-                ngoId = selectedNgo.id,
-                ngoName = selectedNgo.name,
-                title = title,
-                content = content,
-                docsLink = docsLink,
-                isSent = false,
-                isApproved = false
-            )
-            proposals.add(newProp)
-            proposalsCreated++
-        }
-        showEditProposalDialog = false
-        activeEditingProposal = null
-    }
-
-    fun sendEmailProposal(proposal: Proposal) {
-        // Send email
-        val idx = proposals.indexOfFirst { it.id == proposal.id }
-        if (idx != -1) {
-            proposals[idx] = proposals[idx].copy(isSent = true)
-        }
-        // Add notification to Feed
-        addFeedNotification(
-            "PROPOSAL SENT TO ${proposal.ngoName.uppercase()}: ${proposal.title.uppercase()}"
-        )
-
-        viewModelScope.launch {
-            // Simulate NGO review
-            kotlinx.coroutines.delay(3.seconds)
-            val updatedIdx = proposals.indexOfFirst { it.id == proposal.id }
-            if (updatedIdx != -1) {
-                proposals[updatedIdx] = proposals[updatedIdx].copy(isApproved = true)
-                addFeedNotification(
-                    "${proposal.ngoName.uppercase()} PROJECT PROPOSAL APPROVED"
-                )
-                proposalsApproved++
-                ngosPartnered++
-                // Increment statistics
-                fundsRaised += 15.0
-                donorsReached += 1
-            }
-        }
-    }
 
     // Budget Operations
     fun createNewBudget(name: String, details: String, sheetLink: String) {
@@ -1079,6 +912,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var _isPendingAiFromBudget = false
 
     fun askAiAboutBudget(budget: Budget) {
+        currentAiContextType = Statuses.Ai.CONTEXT_BUDGET
+        loadAiContext(Statuses.Ai.CONTEXT_BUDGET)
         val fileId = extractFileIdFromUrl(budget.sheetLink)
 
         if (fileId == null) {
@@ -1180,6 +1015,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isPendingAiFromBudget = false
         val promptText = _chatText.value.trim()
 
+        val convId = currentAiConversationId ?: run {
+            val userId = KindlyUtils.currentUserUid()
+            runBlocking { AiTranscriptRepository.ensureConversation(userId, currentAiContextType) }
+        }
+        currentAiConversationId = convId
+
+        viewModelScope.launch {
+            AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_USER, promptText)
+        }
+
         //user's message
         val userMsg = ChatMessage(
             id = "msg_${UUID.randomUUID()}",
@@ -1195,8 +1040,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch() {
             try {
-                //try to call the api and get gemini's response
-                val aiResponse = GeminiService.getResponse(_chatMessages.value, promptText)
+                val historyForModel = _chatMessages.value.takeLast(21).dropLast(1)
+                val aiResponse = GeminiService.getResponse(historyForModel, promptText)
+
+                AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_AI, aiResponse)
 
                 val aiMsg = ChatMessage(
                     id = "msg_${UUID.randomUUID()}",

@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
 import com.example.Screen
+import com.example.data.KindlyUtils
+import com.example.data.Statuses
 import com.example.ui.theme.*
 
 @Composable
@@ -30,7 +32,20 @@ fun PaymentResultScreen(
     vm: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    var showFailure by remember { mutableStateOf(false) }
+    val donation = vm.lastDonation
+    val txn = vm.lastPaymentTransaction
+    val ngoName = vm.lastDonationNgoName
+    val campaignTitle = vm.lastDonationCampaignTitle
+
+    val isSuccess = donation?.status == Statuses.Donation.CONFIRMED || txn?.paymentStatus == "success"
+
+    val receiptNo = txn?.gatewayReference ?: "KN-2026-000000"
+    val formattedDate = donation?.createdAt?.take(10) ?: "Today"
+    val displayCampaign = campaignTitle.ifBlank { ngoName }
+    val displayNgo = ngoName.ifBlank { "Target NGO" }
+    val amount = donation?.amount ?: 0.0
+    val ngoShare = donation?.ngoShare ?: (amount * 0.95)
+    val platformFee = donation?.platformFee ?: (amount * 0.05)
 
     Column(
         modifier = modifier
@@ -65,8 +80,7 @@ fun PaymentResultScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        if (!showFailure) {
-            // TODO(backend): drive showFailure from the real gateway result and delete the preview button.
+        if (isSuccess) {
             // Success icon circle
             Box(
                 contentAlignment = Alignment.Center,
@@ -134,10 +148,10 @@ fun PaymentResultScreen(
 
                         // Key-value rows
                         val rows = listOf(
-                            "Receipt no." to "KN-2026-001248",
-                            "Campaign" to "Subsidised Cancer Treatment Fund",
-                            "NGO" to "Mount Miriam Cancer Hospital",
-                            "Date" to "21 Nov 2026"
+                            "Receipt no." to receiptNo,
+                            "Campaign" to displayCampaign,
+                            "NGO" to displayNgo,
+                            "Date" to formattedDate
                         )
 
                         rows.forEach { (label, value) ->
@@ -158,7 +172,7 @@ fun PaymentResultScreen(
                                     text = value,
                                     fontFamily = GoogleSans,
                                     fontWeight = if (label == "Receipt no." || label == "Campaign") FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = if (label == "Receipt no." || label == "Campaign") 13.sp else 13.sp,
+                                    fontSize = 13.sp,
                                     color = if (label == "Receipt no." || label == "Campaign") KindlyInk else Color.Black,
                                     textAlign = TextAlign.End,
                                     modifier = Modifier.weight(1f)
@@ -190,7 +204,7 @@ fun PaymentResultScreen(
                                 color = KindlySage
                             )
                             Text(
-                                text = "RM 50.00",
+                                text = KindlyUtils.formatRm(amount),
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
@@ -212,7 +226,7 @@ fun PaymentResultScreen(
                                 color = KindlySage
                             )
                             Text(
-                                text = "RM 47.50",
+                                text = KindlyUtils.formatRm(ngoShare),
                                 fontFamily = GoogleSans,
                                 fontSize = 13.sp,
                                 color = Color.Black
@@ -233,7 +247,7 @@ fun PaymentResultScreen(
                                 color = KindlySage
                             )
                             Text(
-                                text = "RM 2.50",
+                                text = KindlyUtils.formatRm(platformFee),
                                 fontFamily = GoogleSans,
                                 fontSize = 12.sp,
                                 color = KindlySage
@@ -260,7 +274,7 @@ fun PaymentResultScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "Sample receipt — real gateway confirmation arrives with the payment integration step.",
+                            text = "Confirmed donation recorded on Supabase.",
                             fontFamily = GoogleSans,
                             fontSize = 11.sp,
                             color = KindlySage
@@ -303,7 +317,6 @@ fun PaymentResultScreen(
                 )
             }
         } else {
-            // TODO(backend): drive showFailure from the real gateway result and delete the preview button.
             // Failure icon circle
             Box(
                 contentAlignment = Alignment.Center,
@@ -371,10 +384,10 @@ fun PaymentResultScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         val failureRows = listOf(
-                            "Receipt no." to "KN-2026-001249",
-                            "Campaign" to "Subsidised Cancer Treatment Fund",
-                            "NGO" to "Mount Miriam Cancer Hospital",
-                            "Date" to "21 Nov 2026"
+                            "Receipt no." to receiptNo,
+                            "Campaign" to displayCampaign,
+                            "NGO" to displayNgo,
+                            "Date" to formattedDate
                         )
 
                         failureRows.forEach { (label, value) ->
@@ -426,7 +439,7 @@ fun PaymentResultScreen(
                                 color = KindlySage
                             )
                             Text(
-                                text = "RM 50.00",
+                                text = KindlyUtils.formatRm(amount),
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
@@ -454,7 +467,7 @@ fun PaymentResultScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "Sample data — the real state arrives with the gateway callback.",
+                            text = "Transaction attempt recorded on gateway and database.",
                             fontFamily = GoogleSans,
                             fontSize = 11.sp,
                             color = KindlySage
@@ -496,20 +509,6 @@ fun PaymentResultScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Demo control preview button
-        TextButton(
-            onClick = { showFailure = !showFailure }
-        ) {
-            Text(
-                text = if (showFailure) "UI PREVIEW: SHOW SUCCESS STATE" else "UI PREVIEW: SHOW FAILURE STATE",
-                fontSize = 11.sp,
-                fontFamily = GoogleSans,
-                color = KindlySage
-            )
         }
 
         Spacer(modifier = Modifier.height(32.dp))

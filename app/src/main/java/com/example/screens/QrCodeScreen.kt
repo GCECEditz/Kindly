@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
 import com.example.Screen
+import kotlinx.coroutines.launch
 import com.example.ui.theme.KindlyBackground
 import com.example.ui.theme.KindlyCoral
 import com.example.ui.theme.KindlyInk
@@ -97,6 +98,7 @@ fun QrCodeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Controls NGO dropdown
     var dropdownExpanded by remember {
         mutableStateOf(false)
@@ -546,23 +548,17 @@ fun QrCodeScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clickable {
-
-                                        // Simulate successful payment
-                                        val donatedAmount =
-                                            vm.simulateQrDonation()
-
-                                        // Show notification to user
-                                        Toast.makeText(
-                                            context,
-                                            "RM ${
-                                                String.format(
-                                                    Locale.US,
-                                                    "%.2f",
-                                                    donatedAmount
-                                                )
-                                            } has been donated to ${vm.selectedNgo.name}!",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                        scope.launch {
+                                            val donatedAmount = vm.simulateQrDonation(vm.selectedNgo.id, vm.selectedNgo.name)
+                                            if (donatedAmount > 0.0) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "RM ${String.format(Locale.US, "%.2f", donatedAmount)} donated to ${vm.selectedNgo.name} — thank you!",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                vm.loadFundraisingProgress(vm.selectedNgo.id)
+                                            }
+                                        }
                                     }
                             )
                         }
@@ -778,9 +774,12 @@ fun QrCodeScreen(
                         Modifier.height(16.dp)
                 )
 
-                // TODO(2.7 backend): pre-select this NGO in the donate form via a navigation parameter.
+                // Pre-select this NGO in the donate form via vm.selectedDonationNgoId
                 Button(
-                    onClick = { vm.navigateTo(Screen.Donate) },
+                    onClick = {
+                        vm.selectedDonationNgoId = vm.selectedNgo.id
+                        vm.navigateTo(Screen.Donate)
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KindlyTeal
                     ),

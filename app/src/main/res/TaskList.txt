@@ -1,4 +1,20 @@
+[x] Create Models.kt data classes mirroring data dictionary (Proposals, Donations, PaymentTransactions, AiConversations, AiMessages, Statuses)
+[x] Create KindlyUtils.kt (formatRm, splitFees with BigDecimal, validators, currentUserUid, logActivity)
+[x] Create supabase/kindly_tables.sql (SQL schema, CHECK constraints, UNIQUE, RLS policies, indexes, security notes)
+[x] Create ProposalRepository.kt and wire real Supabase PROPOSALS + NGOS data
+[x] Wire ProposalsScreen (flow P2) with loading, empty, and retry states, date formatting, and navigation
+[x] Wire SelectNgoScreen and ProposalEditorScreen for Create (flow P1) and Edit (flow P3) with validation and persistence
+[x] Complete proposal lifecycle: Send to NGO (flow P5), Record Decision (flow P6), Delete (flow P7) with confirmation, duplicate checks, and activity logging
+[x] Wire real profile proposal counters and distinct NGO count in ProfileScreen surviving app restart
+[x] Remove ProposalMockData.kt and clean up dead MainViewModel methods and old local Proposal data class
+[x] Create AiTranscriptRepository.kt and persist every AI chat turn (AI_CONVERSATIONS & AI_MESSAGES) with history restoration and context scoping (GENERAL, PROPOSAL, BUDGET)
+[x] Add floating chat FAB on signed-in screens, advisory disclaimer, and pre-filling from proposal editor
+[x] Wire GeminiService model ID rotation (gemini-2.5-flash / gemini-2.0-flash), context-aware simulation, and real ProposalEditorScreen AI actions (Ask AI for a Draft, Review My Draft, Check Approval Criteria) with adoption gate (Adopt, Edit, Discard) and secure fallback handling
+[x] Wire end-to-end Donation flow: DonationRepository (DONATIONS & PAYMENT_TRANSACTIONS), PaymentGatewayService (SandboxPaymentGateway with RM 13.13 failure trigger), DonateScreen validation & payment method selection, and PaymentResultScreen real receipt wiring
+[x] Wire real donation history and per-NGO report surfaces (DonationHistoryScreen, DonationScreen, ProfileScreen, QrCodeScreen) with 7-day lazy expiry, real stat cards, status filters, stored fee split displays, single-code-path QR simulation, and debug refund/void hooks
+[x] Complete donation lifecycle & cleanup: edit pending donation (flow D4), retract pending donation (flow D5), remove finished entry (flow D6), pending drafts section in Profile, real profile donor aggregates, and deletion of DonationMockData.kt
 TODO: allow user to switch between light and dark mode
-TODO: allow ai to save messages using database
-TODO: maybe update supabase CRUD to use .from instead of postgress?
+TODO: add criteria column to NGOS table in Supabase schema for dedicated criteria storage
 TODO: handle AI messages when there is no Internet (maybe not?)
+TODO: add campaign_title column to FundraisingProgress table in Supabase schema for dedicated campaign title storage
+TODO: replace SandboxPaymentGateway with iPay88 Mobile SDK when merchant credentials exist

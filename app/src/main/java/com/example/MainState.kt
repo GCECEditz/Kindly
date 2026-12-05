@@ -30,16 +30,7 @@ data class Ngo(
     val docTemplateUrl: String
 )
 
-data class Proposal(
-    val id: String,
-    val ngoId: String,
-    val ngoName: String,
-    val title: String,
-    val content: String,
-    val docsLink: String = "",
-    var isSent: Boolean = false,
-    var isApproved: Boolean = false
-)
+
 
 data class Budget(
     val id: String,

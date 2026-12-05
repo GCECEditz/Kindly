@@ -1,9 +1,12 @@
 package com.example.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,9 +26,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import com.example.MainViewModel
 import com.example.Screen
+import com.example.data.KindlyUtils
+import com.example.data.ProposalRepository
+import com.example.data.ProposalWithNgo
+import com.example.data.Statuses
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun ProposalsScreen(
@@ -32,9 +46,35 @@ fun ProposalsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var approvalProposal by remember { mutableStateOf<MockProposal?>(null) }
-    var approvalDecision by remember { mutableStateOf<String?>(null) }
-    var noteText by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    var isLoading by remember { mutableStateOf(true) }
+    var isError by remember { mutableStateOf(false) }
+    var proposals by remember { mutableStateOf<List<ProposalWithNgo>>(emptyList()) }
+
+    var sendDialogProposal by remember { mutableStateOf<ProposalWithNgo?>(null) }
+    var decisionDialogProposal by remember { mutableStateOf<ProposalWithNgo?>(null) }
+    var decisionChoice by remember { mutableStateOf<String?>(null) }
+    var deleteDialogProposal by remember { mutableStateOf<ProposalWithNgo?>(null) }
+
+    fun loadProposals() {
+        scope.launch {
+            isLoading = true
+            isError = false
+            try {
+                val userId = KindlyUtils.currentUserUid()
+                proposals = ProposalRepository.getMyProposals(userId)
+            } catch (e: Exception) {
+                isError = true
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadProposals()
+    }
 
     Column(
         modifier = modifier
@@ -67,129 +107,225 @@ fun ProposalsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Proposals List
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+                .padding(horizontal = 20.dp)
         ) {
-            items(mockProposals) { proposal ->
-                Card(
-                    onClick = {
-                        editorDraft = proposal
-                        vm.navigateTo(Screen.ProposalEditor)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.dp, KindlyMist),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp)
+            when {
+                isLoading -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.Center),
+                        color = KindlyTeal
+                    )
+                }
+                isError -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable { loadProposals() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, KindlyCoral, CircleShape)
-                                    .background(KindlyCoral.copy(alpha = 0.15f), CircleShape)
-                            ) {
-                                Text(
-                                    text = proposal.ngoInitials,
-                                    fontFamily = GoogleSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = KindlyCoral
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(15.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = proposal.title,
-                                    fontFamily = GoogleSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = KindlyInk,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = proposal.ngoName,
-                                    fontFamily = GoogleSans,
-                                    fontSize = 12.sp,
-                                    color = KindlySage
-                                )
-                                Text(
-                                    text = "Updated " + proposal.updated,
-                                    fontFamily = GoogleSans,
-                                    fontSize = 11.sp,
-                                    color = KindlySage
-                                )
-                            }
-
-                            val chipColor = proposalStatusColor(proposal.status)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(chipColor.copy(alpha = 0.15f))
-                                    .padding(horizontal = 10.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = proposal.status,
-                                    fontFamily = GoogleSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    color = chipColor
-                                )
-                            }
-                        }
-
-                        if (proposal.docsLink.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = proposal.docsLink,
-                                fontFamily = GoogleSans,
-                                fontSize = 12.sp,
-                                color = KindlyTeal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = proposal.content,
+                            text = "Couldn't load proposals — tap to retry",
                             fontFamily = GoogleSans,
-                            fontSize = 13.sp,
-                            color = Color.Black,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 14.sp,
+                            color = KindlyCoral,
+                            fontWeight = FontWeight.Bold
                         )
-
-                        if (proposal.status == "SENT") {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
+                    }
+                }
+                proposals.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No proposals yet — tap NEW PROPOSAL to start your first one.",
+                            fontFamily = GoogleSans,
+                            fontSize = 14.sp,
+                            color = KindlySage,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(15.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(proposals) { item ->
+                            val prop = item.proposal
+                            Card(
                                 onClick = {
-                                    approvalProposal = proposal
-                                    approvalDecision = null
-                                    noteText = ""
+                                    vm.editingProposalId = prop.proposalId
+                                    vm.selectedNgoId = null
+                                    vm.navigateTo(Screen.ProposalEditor)
                                 },
-                                contentPadding = PaddingValues(0.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                border = BorderStroke(1.dp, KindlyMist),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "RECORD NGO DECISION",
-                                    fontFamily = GoogleSans,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = KindlyInk
-                                )
+                                Column(
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .border(1.dp, KindlyCoral, CircleShape)
+                                                .background(KindlyCoral.copy(alpha = 0.15f), CircleShape)
+                                        ) {
+                                            Text(
+                                                text = item.ngoInitials,
+                                                fontFamily = GoogleSans,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = KindlyCoral
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(15.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = prop.title,
+                                                fontFamily = GoogleSans,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = KindlyInk,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.ngoName,
+                                                fontFamily = GoogleSans,
+                                                fontSize = 12.sp,
+                                                color = KindlySage
+                                            )
+                                            val dateStr = prop.updatedAt ?: prop.createdAt
+                                            Text(
+                                                text = "Updated " + formatDate(dateStr),
+                                                fontFamily = GoogleSans,
+                                                fontSize = 11.sp,
+                                                color = KindlySage
+                                            )
+                                        }
+
+                                        val chipColor = proposalStatusColor(prop.status)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(chipColor.copy(alpha = 0.15f))
+                                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = prop.status.uppercase(),
+                                                fontFamily = GoogleSans,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                color = chipColor
+                                            )
+                                        }
+                                    }
+
+                                    if (!prop.documentUrl.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = prop.documentUrl,
+                                            fontFamily = GoogleSans,
+                                            fontSize = 12.sp,
+                                            color = KindlyTeal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.clickable {
+                                                try {
+                                                    val intent = Intent(Intent.ACTION_VIEW, prop.documentUrl.toUri())
+                                                    context.startActivity(intent)
+                                                } catch (e: Exception) {
+                                                    // ignore
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = prop.body,
+                                        fontFamily = GoogleSans,
+                                        fontSize = 13.sp,
+                                        color = Color.Black,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        // Action buttons based on status
+                                        when (prop.status.lowercase()) {
+                                            Statuses.Proposal.DRAFT -> {
+                                                TextButton(
+                                                    onClick = {
+                                                        if (prop.status.lowercase() != Statuses.Proposal.DRAFT) {
+                                                            Toast.makeText(context, "This proposal has already been sent.", Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            sendDialogProposal = item
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(0.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "SEND TO NGO",
+                                                        fontFamily = GoogleSans,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = KindlyTeal
+                                                    )
+                                                }
+                                            }
+                                            Statuses.Proposal.SENT -> {
+                                                TextButton(
+                                                    onClick = {
+                                                        decisionDialogProposal = item
+                                                        decisionChoice = null
+                                                    },
+                                                    contentPadding = PaddingValues(0.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "RECORD DECISION",
+                                                        fontFamily = GoogleSans,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = KindlyTeal
+                                                    )
+                                                }
+                                            }
+                                            else -> {
+                                                Spacer(modifier = Modifier.width(1.dp))
+                                            }
+                                        }
+
+                                        IconButton(
+                                            onClick = { deleteDialogProposal = item },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = "Delete",
+                                                tint = KindlySage
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -200,7 +336,8 @@ fun ProposalsScreen(
         // + NEW PROPOSAL Button
         Button(
             onClick = {
-                editorDraft = null
+                vm.editingProposalId = null
+                vm.selectedNgoId = null
                 vm.navigateTo(Screen.SelectNgo)
             },
             colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
@@ -220,28 +357,75 @@ fun ProposalsScreen(
         }
     }
 
-    // Record-approval dialog (TODO(1.5 backend): write status to D1 + addFeedNotification)
-    if (approvalProposal != null) {
+    // Send Confirmation Dialog
+    if (sendDialogProposal != null) {
+        val target = sendDialogProposal!!
         AlertDialog(
-            onDismissRequest = { approvalProposal = null },
-            title = {
-                Text(
-                    text = "RECORD NGO DECISION",
-                    fontFamily = GoogleSans,
-                    fontWeight = FontWeight.Bold,
-                    color = KindlyInk
-                )
+            onDismissRequest = { sendDialogProposal = null },
+            title = { Text("SEND TO NGO", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = KindlyInk) },
+            text = { Text("This marks the proposal as SENT and opens your email app. Continue?", fontFamily = GoogleSans, color = KindlyInk) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val now = Instant.now().toString()
+                            val success = ProposalRepository.updateProposalStatus(
+                                target.proposal.proposalId,
+                                Statuses.Proposal.SENT,
+                                sentAt = now
+                            )
+                            if (success) {
+                                KindlyUtils.logActivity(
+                                    KindlyUtils.currentUserUid(),
+                                    "PROPOSAL SENT",
+                                    "${target.proposal.title} sent to ${target.ngoName}",
+                                    "PROPOSAL"
+                                )
+                                // Open email app
+                                try {
+                                    val mailUri = Uri.parse("mailto:${target.ngoContactEmail}?subject=${Uri.encode(target.proposal.title)}&body=${Uri.encode(target.proposal.body)}")
+                                    val intent = Intent(Intent.ACTION_SENDTO, mailUri)
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Proposal marked as sent, but no email app found", Toast.LENGTH_SHORT).show()
+                                }
+                                loadProposals()
+                            } else {
+                                Toast.makeText(context, "Failed to send proposal", Toast.LENGTH_SHORT).show()
+                            }
+                            sendDialogProposal = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("CONTINUE", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = Color.White)
+                }
             },
+            dismissButton = {
+                TextButton(onClick = { sendDialogProposal = null }) {
+                    Text("CANCEL", fontFamily = GoogleSans, color = KindlyInk)
+                }
+            }
+        )
+    }
+
+    // Record Decision Dialog
+    if (decisionDialogProposal != null) {
+        val target = decisionDialogProposal!!
+        AlertDialog(
+            onDismissRequest = { decisionDialogProposal = null },
+            title = { Text("RECORD DECISION", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = KindlyInk) },
             text = {
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val isApproved = (approvalDecision == "APPROVED")
+                        val isApproved = decisionChoice == Statuses.Proposal.APPROVED
                         if (isApproved) {
                             Button(
-                                onClick = { approvalDecision = "APPROVED" },
+                                onClick = { decisionChoice = Statuses.Proposal.APPROVED },
                                 colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
@@ -250,7 +434,7 @@ fun ProposalsScreen(
                             }
                         } else {
                             OutlinedButton(
-                                onClick = { approvalDecision = "APPROVED" },
+                                onClick = { decisionChoice = Statuses.Proposal.APPROVED },
                                 border = BorderStroke(1.dp, KindlyMist),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
                                 modifier = Modifier.weight(1f),
@@ -260,11 +444,11 @@ fun ProposalsScreen(
                             }
                         }
 
-                        val isRejected = (approvalDecision == "REJECTED")
+                        val isRejected = decisionChoice == Statuses.Proposal.REJECTED
                         if (isRejected) {
                             Button(
-                                onClick = { approvalDecision = "REJECTED" },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                                onClick = { decisionChoice = Statuses.Proposal.REJECTED },
+                                colors = ButtonDefaults.buttonColors(containerColor = KindlyCoral),
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -272,7 +456,7 @@ fun ProposalsScreen(
                             }
                         } else {
                             OutlinedButton(
-                                onClick = { approvalDecision = "REJECTED" },
+                                onClick = { decisionChoice = Statuses.Proposal.REJECTED },
                                 border = BorderStroke(1.dp, KindlyMist),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
                                 modifier = Modifier.weight(1f),
@@ -282,32 +466,35 @@ fun ProposalsScreen(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        label = { Text("Optional note (e.g. reason, follow-up date)", fontFamily = GoogleSans, color = KindlySage) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = KindlyInk,
-                            unfocusedBorderColor = KindlyMist,
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        Toast.makeText(context, "Decision recorded — Supabase D1 wiring comes later", Toast.LENGTH_SHORT).show()
-                        approvalProposal = null
-                        approvalDecision = null
+                        val choice = decisionChoice ?: return@Button
+                        scope.launch {
+                            val success = ProposalRepository.updateProposalStatus(
+                                target.proposal.proposalId,
+                                choice
+                            )
+                            if (success) {
+                                val actionTitle = if (choice == Statuses.Proposal.APPROVED) "PROPOSAL APPROVED" else "PROPOSAL REJECTED"
+                                KindlyUtils.logActivity(
+                                    KindlyUtils.currentUserUid(),
+                                    actionTitle,
+                                    target.proposal.title,
+                                    "PROPOSAL"
+                                )
+                                Toast.makeText(context, "Decision recorded", Toast.LENGTH_SHORT).show()
+                                loadProposals()
+                            } else {
+                                Toast.makeText(context, "Failed to record decision", Toast.LENGTH_SHORT).show()
+                            }
+                            decisionDialogProposal = null
+                            decisionChoice = null
+                        }
                     },
-                    enabled = approvalDecision != null,
+                    enabled = decisionChoice != null,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = KindlyTeal,
                         disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
@@ -318,7 +505,48 @@ fun ProposalsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { approvalProposal = null }) {
+                TextButton(onClick = { decisionDialogProposal = null }) {
+                    Text("CANCEL", fontFamily = GoogleSans, color = KindlyInk)
+                }
+            }
+        )
+    }
+
+    // Delete Confirmation Dialog
+    if (deleteDialogProposal != null) {
+        val target = deleteDialogProposal!!
+        AlertDialog(
+            onDismissRequest = { deleteDialogProposal = null },
+            title = { Text("DELETE PROPOSAL", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = KindlyInk) },
+            text = { Text("Delete this proposal? This cannot be undone.", fontFamily = GoogleSans, color = KindlyInk) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val success = ProposalRepository.deleteProposal(target.proposal.proposalId)
+                            if (success) {
+                                KindlyUtils.logActivity(
+                                    KindlyUtils.currentUserUid(),
+                                    "PROPOSAL DELETED",
+                                    target.proposal.title,
+                                    "PROPOSAL"
+                                )
+                                Toast.makeText(context, "Proposal deleted", Toast.LENGTH_SHORT).show()
+                                loadProposals()
+                            } else {
+                                Toast.makeText(context, "Failed to delete proposal", Toast.LENGTH_SHORT).show()
+                            }
+                            deleteDialogProposal = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = KindlyCoral),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("DELETE", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDialogProposal = null }) {
                     Text("CANCEL", fontFamily = GoogleSans, color = KindlyInk)
                 }
             }
@@ -326,9 +554,20 @@ fun ProposalsScreen(
     }
 }
 
-private fun proposalStatusColor(status: String): Color = when (status) {
-    "APPROVED" -> KindlyTeal
-    "SENT" -> KindlyCoral
-    "REJECTED" -> Color.Red
+private fun formatDate(isoString: String?): String {
+    if (isoString.isNullOrBlank()) return ""
+    return try {
+        val instant = Instant.parse(isoString)
+        val formatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.US).withZone(ZoneId.systemDefault())
+        formatter.format(instant)
+    } catch (e: Exception) {
+        isoString.take(10)
+    }
+}
+
+private fun proposalStatusColor(status: String): Color = when (status.lowercase()) {
+    Statuses.Proposal.APPROVED -> KindlyTeal
+    Statuses.Proposal.SENT -> KindlyInk
+    Statuses.Proposal.REJECTED -> KindlyCoral
     else -> KindlySage
 }

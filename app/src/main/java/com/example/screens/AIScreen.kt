@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,10 @@ fun AskAiScreen(
     val chatText by vm.aiChatText.collectAsStateWithLifecycle()
     val aiChatMessages by vm.aiChatMessages.collectAsStateWithLifecycle()
     val isAiLoading by vm.isAiLoading.collectAsStateWithLifecycle()
+
+    LaunchedEffect(vm.currentAiContextType) {
+        vm.loadAiContext(vm.currentAiContextType)
+    }
 
     Column(
         modifier = modifier
@@ -153,14 +158,17 @@ fun AskAiScreen(
 
                 Spacer(modifier = Modifier.width(10.dp))
 
-                // Small KindlyInk magnifying glass acts as Send
+                val isBlank = chatText.isBlank()
+                val sendButtonColor = if (isBlank || isAiLoading) KindlyMist else KindlyInk
+
+                // Send button
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(KindlyInk)
-                        .clickable {
+                        .background(sendButtonColor)
+                        .clickable(enabled = !isBlank && !isAiLoading) {
                             vm.sendChatMessage()
                         }
                 ) {
@@ -178,69 +186,63 @@ fun AskAiScreen(
 
 @Composable
 fun ChatBubble(msg: ChatMessage) {
-    Row(
+    val isUser = msg.isUser
+    val alignment = if (isUser) Alignment.End else Alignment.Start
+    val bubbleColor = if (isUser) KindlyInk else Color.White
+    val textColor = if (isUser) Color.White else KindlyInk
+    val border = if (isUser) null else BorderStroke(1.dp, KindlyMist)
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top
+        horizontalAlignment = alignment
     ) {
-        if (!msg.isUser) {
-            // AI Logo Icon circle on left
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(KindlyInk)
-            ) {
-                Text(
-                    text = stringResource(R.string.ai_screen_profile_name),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = Color.White
-                )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+        ) {
+            if (!isUser) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(KindlyCoral)
+                ) {
+                    Text(text = msg.initials, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
             }
-            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = msg.senderName,
+                fontSize = 11.sp,
+                fontFamily = GoogleSans,
+                color = KindlySage
+            )
         }
 
+        Spacer(modifier = Modifier.height(2.dp))
+
         Card(
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, KindlyMist),
-            colors = CardDefaults.cardColors(
-                containerColor = if (msg.isUser) KindlyMist else Color.White
-            ),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = bubbleColor),
+            border = border,
             modifier = Modifier.widthIn(max = 280.dp)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = msg.senderName,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (msg.isUser) Color.Black else KindlyInk
+                    text = msg.text,
+                    fontFamily = GoogleSans,
+                    fontSize = 14.sp,
+                    color = textColor
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = msg.text,
-                    fontSize = 14.sp,
-                    color = if (msg.isUser) Color.Black else KindlyInk
-                )
-            }
-        }
-
-        if (msg.isUser) {
-            Spacer(modifier = Modifier.width(8.dp))
-            // User Photo on right
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(KindlyCoral)
-            ) {
-                Text(
-                    text = msg.initials,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = Color.White
+                    text = msg.timestamp,
+                    fontFamily = GoogleSans,
+                    fontSize = 9.sp,
+                    color = if (isUser) Color.White.copy(alpha = 0.7f) else KindlySage,
+                    modifier = Modifier.align(Alignment.End)
                 )
             }
         }
