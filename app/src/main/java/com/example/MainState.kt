@@ -45,5 +45,19 @@ data class Budget(
 data class SocialDraft(
     val platform: String,
     val text: String,
-    val isPosted: Boolean = false
+    val isPosted: Boolean = false,
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val ngoId: String = "",
+    val ngoName: String = "",
+    val posterPath: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val postedAt: Long? = null
+)
+
+data class NotificationItem(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val message: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false
 )

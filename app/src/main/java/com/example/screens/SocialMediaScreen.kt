@@ -1,5 +1,15 @@
 package com.example.screens
 
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.SocialDraft
+import java.text.SimpleDateFormat
+import java.util.Date
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -222,246 +232,163 @@ fun SocialMediaScreen(
         ) {
 
 
+            // Social media platform cards
             items(platforms) { platform ->
 
-
                 Card(
-                    shape =
-                        RoundedCornerShape(
-                            8.dp
-                        ),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    ),
+                    border = BorderStroke(1.dp, KindlyMist),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
 
-                    colors =
-                        CardDefaults.cardColors(
-                            containerColor =
-                                Color.White
-                        ),
+                            if (qrBitmap == null) {
+                                Toast.makeText(
+                                    context,
+                                    "QR code not available.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
 
-                    border =
-                        BorderStroke(
-                            1.dp,
-                            KindlyMist
-                        ),
-
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-
-                            // ==========================================
-                            // CLICK SOCIAL MEDIA
-                            // ==========================================
-
-                            .clickable {
-
-                                if (qrBitmap == null) {
-
-                                    Toast.makeText(
-                                        context,
-                                        "QR code not available.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                    return@clickable
-                                }
-
-
-                                val posterBitmap =
-                                    generateFundraisingPoster(
-                                        context = context,
-                                        ngoName = vm.selectedNgo.name,
-                                        qrBitmap = qrBitmap,
-                                        raisedAmount = vm.qrRaisedAmount,
-                                        goalAmount = vm.qrGoalAmount
-                                    )
-
-
-                                val imageUri =
-                                    savePosterToCache(
-                                        context = context,
-                                        bitmap = posterBitmap
-                                    )
-
-
-                                if (imageUri != null) {
-
-                                    shareFundraisingPoster(
-                                        context = context,
-                                        platform = platform,
-                                        imageUri = imageUri,
-                                        postText = defaultPostText
-                                    )
-
-                                } else {
-
-                                    Toast.makeText(
-                                        context,
-                                        "Unable to generate fundraising poster.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                                return@clickable
                             }
-                ) {
 
+                            val posterBitmap =
+                                generateFundraisingPoster(
+                                    context = context,
+                                    ngoName = vm.selectedNgo.name,
+                                    qrBitmap = qrBitmap,
+                                    raisedAmount = vm.qrRaisedAmount,
+                                    goalAmount = vm.qrGoalAmount
+                                )
 
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    16.dp
-                                ),
+                            val posterPath =
+                                vm.saveSocialPoster(posterBitmap)
 
-                        verticalAlignment =
-                            Alignment.CenterVertically
-                    ) {
+                            if (posterPath != null) {
+                                vm.createSocialDraft(
+                                    platform = platform,
+                                    text = defaultPostText,
+                                    ngoId = vm.selectedNgo.id,
+                                    ngoName = vm.selectedNgo.name,
+                                    posterPath = posterPath
+                                )
 
-
-                        // ==========================================
-                        // PLATFORM ICON PLACEHOLDER
-                        // ==========================================
-
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                        ) {
-
-                            when (platform) {
-
-                                "INSTAGRAM" -> {
-
-                                    Image(
-                                        painter = painterResource(
-                                            id = R.drawable.instagram_logo
-                                        ),
-                                        contentDescription = "Instagram",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                }
-
-
-                                "FACEBOOK" -> {
-
-                                    Image(
-                                        painter = painterResource(
-                                            id = R.drawable.facebook_logo
-                                        ),
-                                        contentDescription = "Facebook",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                }
-
-
-                                "REDNOTE (小紅書)" -> {
-
-                                    Image(
-                                        painter = painterResource(
-                                            id = R.drawable.rednote_logo
-                                        ),
-                                        contentDescription = "REDnote",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                }
-
-
-                                "TIKTOK" -> {
-
-                                    Image(
-                                        painter = painterResource(
-                                            id = R.drawable.tiktok_logo
-                                        ),
-                                        contentDescription = "TikTok",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                }
+                                Toast.makeText(
+                                    context,
+                                    "Fundraising draft saved successfully.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Unable to save fundraising poster.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val logo = when (platform) {
+                            "INSTAGRAM" -> R.drawable.instagram_logo
+                            "FACEBOOK" -> R.drawable.facebook_logo
+                            "REDNOTE (小紅書)" -> R.drawable.rednote_logo
+                            "TIKTOK" -> R.drawable.tiktok_logo
+                            else -> R.drawable.instagram_logo
+                        }
 
-
-                        Spacer(
-                            modifier =
-                                Modifier.width(
-                                    15.dp
-                                )
+                        Image(
+                            painter = painterResource(id = logo),
+                            contentDescription = platform,
+                            modifier = Modifier.size(48.dp)
                         )
 
-
-                        // ==========================================
-                        // PLATFORM NAME
-                        // ==========================================
+                        Spacer(Modifier.width(15.dp))
 
                         Column(
-                            modifier =
-                                Modifier.weight(1f)
+                            modifier = Modifier.weight(1f)
                         ) {
-
-
                             Text(
-                                text =
-                                    platform,
-
-                                fontFamily =
-                                    GoogleSans,
-
-                                fontWeight =
-                                    FontWeight.Bold,
-
-                                fontSize =
-                                    16.sp,
-
-                                color =
-                                    KindlyInk
+                                text = platform,
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = KindlyInk
                             )
 
-
-                            Spacer(
-                                modifier =
-                                    Modifier.height(
-                                        3.dp
-                                    )
-                            )
-
+                            Spacer(Modifier.height(3.dp))
 
                             Text(
-                                text =
-                                    "Create fundraising post",
-
-                                fontFamily =
-                                    GoogleSans,
-
-                                fontSize =
-                                    12.sp,
-
-                                color =
-                                    KindlySage
+                                text = "Create fundraising post",
+                                fontFamily = GoogleSans,
+                                fontSize = 12.sp,
+                                color = KindlySage
                             )
                         }
 
-
-                        // ==========================================
-                        // OPEN INDICATOR
-                        // ==========================================
-
                         Text(
-                            text =
-                                ">",
-
-                            fontFamily =
-                                GoogleSans,
-
-                            fontWeight =
-                                FontWeight.Bold,
-
-                            fontSize =
-                                22.sp,
-
-                            color =
-                                KindlyInk
+                            text = ">",
+                            fontFamily = GoogleSans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            color = KindlyInk
                         )
                     }
                 }
             }
+
+            // Saved posts heading
+            item {
+                HorizontalDivider(color = KindlyMist)
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = "SAVED POSTS (${vm.socialDrafts.size})",
+                    fontFamily = GoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = KindlyInk
+                )
+            }
+
+            // Empty saved posts state
+            if (vm.socialDrafts.isEmpty()) {
+                item {
+                    Text(
+                        text = "No saved posts yet.",
+                        fontSize = 14.sp,
+                        color = Color.Gray,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Display saved social media drafts
+            items(
+                items = vm.socialDrafts,
+                key = { it.id }
+            ) { draft ->
+                SocialDraftCard(
+                    vm = vm,
+                    draft = draft,
+                    platforms = platforms
+                )
+            }
         }
+
+
+
 
 
         // ==========================================
@@ -494,7 +421,7 @@ fun SocialMediaScreen(
 
             Text(
                 text =
-                    "Select a platform above to open its post creation page.",
+                    "Select a platform to generate a fundraising draft. Manage and share your saved posts below.",
 
                 fontFamily =
                     GoogleSans,
@@ -877,17 +804,19 @@ private fun shareFundraisingPoster(
                 Intent.ACTION_SEND
             ).apply {
 
-                type = "image/*"
+                type = "image/png"
 
                 putExtra(
                     Intent.EXTRA_STREAM,
                     imageUri
                 )
 
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    postText
-                )
+                if (platform != "REDNOTE (小紅書)") {
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        postText
+                    )
+                }
 
                 clipData =
                     android.content.ClipData.newUri(
@@ -950,5 +879,492 @@ private fun shareFundraisingPoster(
                 Toast.LENGTH_SHORT
             ).show()
         }
+    }
+}
+@Composable
+private fun SocialDraftCard(
+    vm: MainViewModel,
+    draft: SocialDraft,
+    platforms: List<String>
+) {
+    val context = LocalContext.current
+
+    var showEditDialog by remember {
+        mutableStateOf(false)
+    }
+
+    var showDeleteDialog by remember {
+        mutableStateOf(false)
+    }
+
+    var showPostedDialog by remember {
+        mutableStateOf(false)
+    }
+
+    var editedText by remember(draft.text) {
+        mutableStateOf(draft.text)
+    }
+
+    var editedPlatform by remember(draft.platform) {
+        mutableStateOf(draft.platform)
+    }
+
+    val poster = remember(draft.posterPath) {
+        if (draft.posterPath.isNotBlank()) {
+            BitmapFactory.decodeFile(draft.posterPath)
+        } else {
+            null
+        }
+    }
+
+    val formattedDate = remember(draft.createdAt) {
+        SimpleDateFormat(
+            "dd MMM yyyy, hh:mm a",
+            Locale.getDefault()
+        ).format(Date(draft.createdAt))
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = Color.White
+        ),
+        border = BorderStroke(
+            1.dp,
+            KindlyMist
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp)
+        ) {
+            // Platform and publication status
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = draft.platform,
+                    fontFamily = GoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = KindlyInk,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Text(
+                    text = if (draft.isPosted)
+                        "POSTED" else "DRAFT",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = if (draft.isPosted)
+                        Color(0xFF16803C)
+                    else
+                        KindlyCoral
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = draft.ngoName,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = KindlyInk
+            )
+
+            Text(
+                text = formattedDate,
+                fontSize = 12.sp,
+                color = Color.Gray
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Saved poster preview
+            if (poster != null) {
+                Image(
+                    bitmap = poster.asImageBitmap(),
+                    contentDescription = "Fundraising poster",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1080f / 1350f)
+                        .border(
+                            1.dp,
+                            KindlyMist,
+                            RoundedCornerShape(8.dp)
+                        )
+                )
+            } else {
+                Text(
+                    text = "Poster unavailable",
+                    color = Color.Gray,
+                    fontSize = 13.sp
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Caption
+            Text(
+                text = draft.text,
+                fontSize = 14.sp,
+                color = KindlyInk
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            HorizontalDivider(color = KindlyMist)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement =
+                    Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    enabled = !draft.isPosted,
+                    onClick = {
+                        editedText = draft.text
+                        editedPlatform = draft.platform
+                        showEditDialog = true
+                    }
+                ) {
+                    Text(
+                        "Edit",
+                        color = KindlyCoral
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        val file = File(draft.posterPath)
+
+                        if (!file.isFile) {
+                            Toast.makeText(
+                                context,
+                                "Poster file not found.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            try {
+                                val uri = if (draft.platform == "REDNOTE (小紅書)") {
+
+                                    savePosterToGallery(
+                                        context = context,
+                                        posterPath = draft.posterPath
+                                    ) ?: error("Unable to export poster to Gallery")
+
+                                } else {
+
+                                    FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        file
+                                    )
+                                }
+
+                                shareFundraisingPoster(
+                                    context = context,
+                                    platform = draft.platform,
+                                    imageUri = uri,
+                                    postText = draft.text
+                                )
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "Unable to share poster.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        "Share",
+                        color = KindlyInk
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = true
+                    }
+                ) {
+                    Text(
+                        "Delete",
+                        color = KindlyCoral
+                    )
+                }
+            }
+
+            if (!draft.isPosted) {
+                Button(
+                    onClick = {
+                        showPostedDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = KindlyCoral
+                    )
+                ) {
+                    Text("Mark as posted")
+                }
+            }
+        }
+    }
+
+    // Edit draft dialog
+    if (showEditDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showEditDialog = false
+            },
+            title = {
+                Text("Edit social media draft")
+            },
+            text = {
+                Column {
+                    Text("Social media platform")
+
+                    platforms.forEach { platform ->
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    editedPlatform = platform
+                                }
+                        ) {
+                            RadioButton(
+                                selected =
+                                    editedPlatform == platform,
+                                onClick = {
+                                    editedPlatform = platform
+                                }
+                            )
+
+                            Text(
+                                text = platform,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = {
+                            editedText = it
+                        },
+                        label = {
+                            Text("Caption")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 5
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedText.isNotBlank(),
+                    onClick = {
+                        vm.updateSocialDraft(
+                            id = draft.id,
+                            platform = editedPlatform,
+                            text = editedText.trim()
+                        )
+
+                        showEditDialog = false
+
+                        Toast.makeText(
+                            context,
+                            "Draft updated successfully.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showEditDialog = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Delete confirmation dialog
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showDeleteDialog = false
+            },
+            title = {
+                Text("Delete saved post?")
+            },
+            text = {
+                Text(
+                    "The saved post and its local poster will be deleted. " +
+                            "This will not delete anything from social media."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val deleted =
+                            vm.deleteSocialDraft(draft.id)
+
+                        showDeleteDialog = false
+
+                        Toast.makeText(
+                            context,
+                            if (deleted)
+                                "Post deleted successfully."
+                            else
+                                "Unable to delete post.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text(
+                        "Delete",
+                        color = KindlyCoral
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Publication confirmation dialog
+    if (showPostedDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPostedDialog = false
+            },
+            title = {
+                Text("Confirm publication")
+            },
+            text = {
+                Text(
+                    "Have you successfully published this post " +
+                            "on ${draft.platform}?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.markSocialDraftAsPosted(draft.id)
+
+                        showPostedDialog = false
+
+                        Toast.makeText(
+                            context,
+                            "Post status updated.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPostedDialog = false
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}private fun savePosterToGallery(
+    context: Context,
+    posterPath: String
+): Uri? {
+
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return null
+    }
+
+    val file = File(posterPath)
+
+    if (!file.isFile) return null
+
+    val resolver = context.contentResolver
+    var savedUri: Uri? = null
+
+    return try {
+        val values = ContentValues().apply {
+            put(
+                MediaStore.Images.Media.DISPLAY_NAME,
+                "Kindly_${System.currentTimeMillis()}.png"
+            )
+            put(
+                MediaStore.Images.Media.MIME_TYPE,
+                "image/png"
+            )
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                "${Environment.DIRECTORY_PICTURES}/Kindly"
+            )
+            put(
+                MediaStore.Images.Media.IS_PENDING,
+                1
+            )
+        }
+
+        val uri = resolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values
+        ) ?: return null
+
+        savedUri = uri
+
+        resolver.openOutputStream(uri)?.use { output ->
+            file.inputStream().use { input ->
+                input.copyTo(output)
+            }
+        } ?: error("Unable to write image")
+
+        val completedValues = ContentValues().apply {
+            put(MediaStore.Images.Media.IS_PENDING, 0)
+        }
+
+        resolver.update(
+            uri,
+            completedValues,
+            null,
+            null
+        )
+
+        uri
+
+    } catch (e: Exception) {
+        savedUri?.let {
+            runCatching {
+                resolver.delete(it, null, null)
+            }
+        }
+
+        Log.e("SOCIAL", "Gallery export failed", e)
+        null
     }
 }

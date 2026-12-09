@@ -381,6 +381,10 @@ fun ProposalsScreen(
                                     "${target.proposal.title} sent to ${target.ngoName}",
                                     "PROPOSAL"
                                 )
+                                vm.addFeedNotification(
+                                    "PROPOSAL SUBMITTED: ${target.proposal.title}\n" +
+                                            "NGO: ${target.ngoName}"
+                                )
                                 // Open email app
                                 try {
                                     val mailUri = Uri.parse("mailto:${target.ngoContactEmail}?subject=${Uri.encode(target.proposal.title)}&body=${Uri.encode(target.proposal.body)}")
@@ -485,6 +489,12 @@ fun ProposalsScreen(
                                     target.proposal.title,
                                     "PROPOSAL"
                                 )
+                                if (choice == Statuses.Proposal.APPROVED) {
+                                    vm.addFeedNotification(
+                                        "PROPOSAL APPROVED: ${target.proposal.title}\n" +
+                                                "NGO: ${target.ngoName}"
+                                    )
+                                }
                                 Toast.makeText(context, "Decision recorded", Toast.LENGTH_SHORT).show()
                                 loadProposals()
                             } else {

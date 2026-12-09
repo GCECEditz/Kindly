@@ -1,5 +1,7 @@
 package com.example
 
+import android.graphics.Bitmap
+import java.io.File
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -41,6 +43,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import com.example.model.FundraisingProgress
 import org.json.JSONArray
+import org.json.JSONObject
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -56,14 +59,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Context.MODE_PRIVATE
         )
 
-    val feedItems = mutableStateListOf<String>()
+    val feedItems = mutableStateListOf<NotificationItem>()
+    // Fundraising milestone local storage
+    private val milestonePrefs =
+        application.getSharedPreferences(
+            "UniFunderMilestonePrefs",
+            Context.MODE_PRIVATE
+        )
+
+    private val milestoneThresholds =
+        listOf(25, 50, 75, 100)
+
+    private fun getMilestoneKey(
+        ngoId: String,
+        goalAmount: Double
+    ): String {
+        val userId = loggedInEmail.trim().lowercase()
+        return "milestone_${userId}_${ngoId}_$goalAmount"
+    }
 
     private fun getFeedKey(): String {
-
-        val userId =
-            loggedInEmail
-                .trim()
-                .lowercase()
+        val userId = loggedInEmail.trim().lowercase()
 
         return if (userId.isBlank()) {
             "feed_items_guest"
@@ -72,83 +88,181 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-
+    // Save notifications locally
     private fun saveFeedItems() {
+        val jsonArray = JSONArray()
 
-        val jsonArray =
-            JSONArray()
+        feedItems.forEach { notification ->
+            val jsonObject = JSONObject().apply {
+                put("id", notification.id)
+                put("message", notification.message)
+                put("timestamp", notification.timestamp)
+                put("isRead", notification.isRead)
+            }
 
-        feedItems.forEach { message ->
-
-            jsonArray.put(
-                message
-            )
+            jsonArray.put(jsonObject)
         }
 
         feedPrefs.edit()
-            .putString(
-                getFeedKey(),
-                jsonArray.toString()
-            )
+            .putString(getFeedKey(), jsonArray.toString())
             .apply()
     }
 
-
+    // Display saved notifications
     private fun loadFeedItems() {
+        feedItems.clear()
 
-        val savedFeed =
-            feedPrefs.getString(
-                getFeedKey(),
-                null
-            )
+        val savedFeed = feedPrefs.getString(
+            getFeedKey(),
+            null
+        )
 
-        if (savedFeed.isNullOrBlank()) {
+        if (savedFeed.isNullOrBlank()) return
+
+        try {
+            val jsonArray = JSONArray(savedFeed)
+
+            for (i in 0 until jsonArray.length()) {
+                val item = jsonArray.get(i)
+
+                if (item is JSONObject) {
+                    feedItems.add(
+                        NotificationItem(
+                            id = item.optString(
+                                "id",
+                                UUID.randomUUID().toString()
+                            ),
+                            message = item.getString("message"),
+                            timestamp = item.optLong("timestamp", 0L),
+                            isRead = item.optBoolean("isRead", false)
+                        )
+                    )
+                } else if (item is String) {
+                    feedItems.add(
+                        NotificationItem(
+                            message = item,
+                            timestamp = 0L
+                        )
+                    )
+                }
+            }
 
             saveFeedItems()
 
-            return
-        }
-
-        try {
-
-            val jsonArray =
-                JSONArray(
-                    savedFeed
-                )
-
-            feedItems.clear()
-
-            for (
-            i in 0 until jsonArray.length()
-            ) {
-
-                feedItems.add(
-                    jsonArray.getString(i)
-                )
-            }
-
         } catch (e: Exception) {
-
-            Log.e(
-                "FEED",
-                "Failed to load saved feed",
-                e
-            )
+            Log.e("FEED", "Failed to load saved feed", e)
         }
     }
-
-
-    fun addFeedNotification(
-        message: String
+    // Detect newly reached fundraising milestones
+    fun checkFundraisingMilestone(
+        ngoId: String,
+        ngoName: String,
+        previousAmount: Double,
+        currentAmount: Double,
+        goalAmount: Double
     ) {
+        if (goalAmount <= 0.0) return
+        if (currentAmount <= previousAmount) return
+        if (loggedInEmail.isBlank()) return
 
+        val previousPercentage =
+            (previousAmount / goalAmount) * 100
+
+        val currentPercentage =
+            (currentAmount / goalAmount) * 100
+
+        val key = getMilestoneKey(
+            ngoId,
+            goalAmount
+        )
+
+        val reachedMilestones =
+            milestonePrefs.getStringSet(
+                key,
+                emptySet()
+            )?.toMutableSet() ?: mutableSetOf<String>()
+
+        for (milestone in milestoneThresholds) {
+
+            if (
+                previousPercentage < milestone &&
+                currentPercentage >= milestone &&
+                milestone.toString() !in reachedMilestones
+            ) {
+                val raised = String.format(
+                    Locale.US,
+                    "%.2f",
+                    currentAmount
+                )
+
+                val goal = String.format(
+                    Locale.US,
+                    "%.2f",
+                    goalAmount
+                )
+
+                addFeedNotification(
+                    "FUNDRAISING MILESTONE: $milestone% REACHED\n" +
+                            "$ngoName\n" +
+                            "RM $raised / RM $goal raised"
+                )
+
+                reachedMilestones.add(
+                    milestone.toString()
+                )
+            }
+        }
+
+        milestonePrefs.edit()
+            .putStringSet(key, reachedMilestones)
+            .apply()
+    }
+
+    // Create notification automatically
+    fun addFeedNotification(message: String) {
         feedItems.add(
             0,
-            message
+            NotificationItem(message = message)
         )
 
         saveFeedItems()
     }
+
+    // Update read or unread status
+    fun toggleNotificationRead(id: String) {
+        val index = feedItems.indexOfFirst {
+            it.id == id
+        }
+
+        if (index != -1) {
+            val notification = feedItems[index]
+
+            feedItems[index] = notification.copy(
+                isRead = !notification.isRead
+            )
+
+            saveFeedItems()
+        }
+    }
+
+    // Delete individual notification
+    fun deleteNotification(id: String) {
+        feedItems.removeAll {
+            it.id == id
+        }
+
+        saveFeedItems()
+    }
+
+    // Clear all notifications
+    fun clearAllNotifications() {
+        feedItems.clear()
+        saveFeedItems()
+    }
+
+    // Count unread notifications
+    val unreadNotificationCount: Int
+        get() = feedItems.count { !it.isRead }
 
     // --- Navigation Backstack ---
     private val _backStack = mutableStateListOf(Screen.SignInUp)
@@ -183,6 +297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .apply()
 
             loadFeedItems()
+            loadSocialDrafts()
 
             navigateTo(Screen.Home)
         } else {
@@ -191,6 +306,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        feedItems.clear()
+        socialDrafts.clear()
+
         isLoggedIn = false
         loggedInEmail = ""
         loggedInDisplayName = ""
@@ -209,11 +327,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var loggedInDisplayName by mutableStateOf("")
     var authError by mutableStateOf<String?>(null)
     var googleCredential by mutableStateOf<GoogleAccountCredential?>(null)
-
-    init { // runs when an instance is created
-        loadLoginState()
-        loadFeedItems()
-    }
 
     fun loadLoginState() {
         isLoggedIn = prefs.getBoolean(KEY_LOGGED_IN, false)
@@ -418,11 +531,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.data.DonationRepository.recomputeNgoTotals(userId)
             com.example.data.KindlyUtils.logActivity(userId, "DONATION CONFIRMED", "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName", "DONATION")
 
-            // Dashboard simulation update
-            fundsRaised += donationAmount
-            donorsReached += 1
-            val donationMessage = "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
-            addFeedNotification(donationMessage)
+            withContext(Dispatchers.Main) {
+
+                // Dashboard simulation update
+                fundsRaised += donationAmount
+                donorsReached += 1
+
+                // Create donation notification
+                val donationMessage =
+                    "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
+
+                addFeedNotification(donationMessage)
+
+                // Retrieve NGO-specific fundraising progress
+                val previousAmount =
+                    qrSessionRaisedAmounts[ngoId]
+
+                val goalAmount =
+                    qrSessionGoalAmounts[ngoId]
+
+                if (previousAmount != null &&
+                    goalAmount != null &&
+                    goalAmount > 0.0
+                ) {
+                    val currentAmount =
+                        previousAmount + donationAmount
+
+                    // Update session fundraising progress
+                    qrSessionRaisedAmounts[ngoId] =
+                        currentAmount
+
+                    qrSessionMyDonations[ngoId] =
+                        (qrSessionMyDonations[ngoId] ?: 0.0) +
+                                donationAmount
+
+                    // Update the currently displayed NGO
+                    if (selectedNgo.id == ngoId) {
+                        qrRaisedAmount = currentAmount
+
+                        qrMyDonation =
+                            qrSessionMyDonations[ngoId] ?: 0.0
+                    }
+
+                    // Generate milestone notification
+                    checkFundraisingMilestone(
+                        ngoId = ngoId,
+                        ngoName = ngoName,
+                        previousAmount = previousAmount,
+                        currentAmount = currentAmount,
+                        goalAmount = goalAmount
+                    )
+                }
+            }
 
             donationAmount
         } catch (e: Exception) {
@@ -698,8 +858,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Budgets State
 
-    // Social drafts
+    // Social Media local storage
+    private val socialPrefs =
+        application.getSharedPreferences(
+            "UniFunderSocialPrefs",
+            Context.MODE_PRIVATE
+        )
+
     val socialDrafts = mutableStateListOf<SocialDraft>()
+
+    private fun getSocialKey(): String {
+        val userId = loggedInEmail.trim().lowercase()
+
+        return if (userId.isBlank()) {
+            "social_drafts_guest"
+        } else {
+            "social_drafts_$userId"
+        }
+    }
+
+    // Save social media drafts locally
+    private fun saveSocialDrafts() {
+        val jsonArray = JSONArray()
+
+        socialDrafts.forEach { draft ->
+            val jsonObject = JSONObject().apply {
+                put("id", draft.id)
+                put("platform", draft.platform)
+                put("text", draft.text)
+                put("isPosted", draft.isPosted)
+                put("ngoId", draft.ngoId)
+                put("ngoName", draft.ngoName)
+                put("posterPath", draft.posterPath)
+                put("createdAt", draft.createdAt)
+                put("updatedAt", draft.updatedAt)
+                put("postedAt", draft.postedAt ?: JSONObject.NULL)
+            }
+
+            jsonArray.put(jsonObject)
+        }
+
+        socialPrefs.edit()
+            .putString(getSocialKey(), jsonArray.toString())
+            .apply()
+    }
+
+    // Load saved social media drafts
+    fun loadSocialDrafts() {
+        socialDrafts.clear()
+
+        val savedDrafts = socialPrefs.getString(
+            getSocialKey(),
+            null
+        )
+
+        if (savedDrafts.isNullOrBlank()) return
+
+        try {
+            val jsonArray = JSONArray(savedDrafts)
+
+            for (i in 0 until jsonArray.length()) {
+                val item = jsonArray.getJSONObject(i)
+
+                socialDrafts.add(
+                    SocialDraft(
+                        id = item.getString("id"),
+                        platform = item.getString("platform"),
+                        text = item.getString("text"),
+                        isPosted = item.optBoolean("isPosted", false),
+                        ngoId = item.optString("ngoId"),
+                        ngoName = item.optString("ngoName"),
+                        posterPath = item.optString("posterPath"),
+                        createdAt = item.optLong("createdAt"),
+                        updatedAt = item.optLong("updatedAt"),
+                        postedAt = if (item.isNull("postedAt")) {
+                            null
+                        } else {
+                            item.getLong("postedAt")
+                        }
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("SOCIAL", "Failed to load drafts", e)
+        }
+    }
 
     // Ask AI Chat State ---------------------------------------------------------------------------
     private val _isAiLoading = MutableStateFlow(false)
@@ -1063,17 +1306,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     }
 
-    // Social Media post simulation
-    fun createSocialPost(platform: String, text: String) {
-        socialDrafts.add(SocialDraft(platform = platform, text = text, isPosted = true))
-        addFeedNotification(
-            "SHARED A POST ON ${platform.uppercase()}"
-        )
-        
-        // Simulate a new donor from social media!
-        fundsRaised += 50.0
-        donorsReached += 1
+    // Social Media CRUD Operations
+    // Save fundraising poster permanently
+    fun saveSocialPoster(bitmap: Bitmap): String? {
+        var posterFile: File? = null
+
+        return try {
+            val folder = File(
+                getApplication<Application>().filesDir,
+                "social_posters"
+            )
+
+            if (!folder.exists() && !folder.mkdirs()) {
+                return null
+            }
+
+            val file = File(
+                folder,
+                "poster_${UUID.randomUUID()}.png"
+            )
+
+            posterFile = file
+
+            file.outputStream().use { output ->
+                check(
+                    bitmap.compress(
+                        Bitmap.CompressFormat.PNG,
+                        100,
+                        output
+                    )
+                )
+            }
+
+            file.absolutePath
+
+        } catch (e: Exception) {
+            posterFile?.delete()
+            Log.e("SOCIAL", "Failed to save poster", e)
+            null
+        }
     }
+    // CREATE: Save a new social media draft
+    fun createSocialDraft(
+        platform: String,
+        text: String,
+        ngoId: String,
+        ngoName: String,
+        posterPath: String = ""
+    ): SocialDraft {
+        val draft = SocialDraft(
+            platform = platform,
+            text = text,
+            ngoId = ngoId,
+            ngoName = ngoName,
+            posterPath = posterPath,
+            isPosted = false
+        )
+
+        socialDrafts.add(0, draft)
+        saveSocialDrafts()
+
+        return draft
+    }
+
+    // Compatibility with existing SocialMediaScreen
+    fun createSocialPost(platform: String, text: String) {
+        createSocialDraft(
+            platform = platform,
+            text = text,
+            ngoId = selectedNgo.id,
+            ngoName = selectedNgo.name
+        )
+    }
+
+    // READ: Retrieve an individual draft
+    fun getSocialDraft(id: String): SocialDraft? {
+        return socialDrafts.find {
+            it.id == id
+        }
+    }
+
+    // UPDATE: Edit caption and platform
+    fun updateSocialDraft(
+        id: String,
+        platform: String,
+        text: String
+    ) {
+        val index = socialDrafts.indexOfFirst {
+            it.id == id
+        }
+
+        if (index != -1) {
+            socialDrafts[index] =
+                socialDrafts[index].copy(
+                    platform = platform,
+                    text = text,
+                    updatedAt = System.currentTimeMillis()
+                )
+
+            saveSocialDrafts()
+        }
+    }
+
+    // UPDATE: Mark a draft as posted
+    fun markSocialDraftAsPosted(id: String) {
+        val index = socialDrafts.indexOfFirst {
+            it.id == id
+        }
+
+        if (index != -1) {
+            val draft = socialDrafts[index]
+
+            if (draft.isPosted) return
+
+            val now = System.currentTimeMillis()
+
+            socialDrafts[index] = draft.copy(
+                isPosted = true,
+                updatedAt = now,
+                postedAt = now
+            )
+
+            saveSocialDrafts()
+
+            addFeedNotification(
+                "SHARED A POST ON ${draft.platform.uppercase()}"
+            )
+        }
+    }
+
+    // DELETE: Remove draft and associated poster
+    fun deleteSocialDraft(id: String): Boolean {
+        val draft = getSocialDraft(id) ?: return false
+
+        if (draft.posterPath.isNotBlank()) {
+            try {
+                val folder = File(
+                    getApplication<Application>().filesDir,
+                    "social_posters"
+                ).canonicalFile
+
+                val poster = File(
+                    draft.posterPath
+                ).canonicalFile
+
+                if (poster.parentFile != folder) {
+                    return false
+                }
+
+                if (poster.exists() && !poster.delete()) {
+                    return false
+                }
+
+            } catch (e: Exception) {
+                Log.e("SOCIAL", "Failed to delete poster", e)
+                return false
+            }
+        }
+
+        socialDrafts.removeAll {
+            it.id == id
+        }
+
+        saveSocialDrafts()
+        return true
+    }
+
+
 
     // --- Supabase CRUD Operations ---
 
@@ -1192,5 +1591,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             Log.e("MainViewModel", "Error fetching user budgets", e)
             false
         }
+    }
+    init {
+        loadLoginState()
+        loadFeedItems()
+        loadSocialDrafts()
     }
 }

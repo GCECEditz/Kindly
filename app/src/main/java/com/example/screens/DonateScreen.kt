@@ -670,8 +670,39 @@ fun DonateScreen(
 
                             if (result.success) {
                                 val split = KindlyUtils.splitFees(amount)
-                                DonationRepository.confirmDonation(pendingId, split.platformFee, split.ngoShare)
-                                val confirmedDonation = DonationRepository.getDonationById(pendingId) ?: pendingDonation
+                                val confirmationSuccess =
+                                    DonationRepository.confirmDonation(
+                                        pendingId,
+                                        split.platformFee,
+                                        split.ngoShare
+                                    )
+
+                                if (!confirmationSuccess) {
+                                    Toast.makeText(
+                                        context,
+                                        "Unable to confirm donation. Please contact support.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                    isProcessing = false
+                                    return@launch
+                                }
+
+                                val confirmedDonation =
+                                    DonationRepository.getDonationById(pendingId)
+
+                                if (confirmedDonation == null ||
+                                    confirmedDonation.status != Statuses.Donation.CONFIRMED
+                                ) {
+                                    Toast.makeText(
+                                        context,
+                                        "Unable to verify donation status.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                    isProcessing = false
+                                    return@launch
+                                }
 
                                 val txn = PaymentTransaction(
                                     paymentId = java.util.UUID.randomUUID().toString(),
@@ -685,6 +716,11 @@ fun DonateScreen(
                                 )
                                 DonationRepository.insertPaymentTransaction(txn)
                                 KindlyUtils.logActivity(donorId, "DONATION CONFIRMED", "${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}", "DONATION")
+                                vm.addFeedNotification(
+                                    "DONATION CONFIRMED\n" +
+                                            "${KindlyUtils.formatRm(amount)} donated to " +
+                                            currentCampaign.ngoName
+                                )
 
                                 vm.lastDonation = confirmedDonation
                                 vm.lastPaymentTransaction = txn
