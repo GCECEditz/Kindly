@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit
 object GeminiService {
     private const val TAG = "GeminiService"
     // Working model ID rotation: tries "gemini-2.5-flash" first, falls back to "gemini-2.0-flash" on 404/not-found.
-    private const val MODEL_PRIMARY = "gemini-2.5-flash"
-    private const val MODEL_FALLBACK = "gemini-2.0-flash"
+    private const val MODEL_PRIMARY = "gemini-3.5-flash-lite"
+    private const val MODEL_FALLBACK = "gemini-3.0-flash-lite"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
