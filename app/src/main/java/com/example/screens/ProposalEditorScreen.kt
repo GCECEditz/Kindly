@@ -53,17 +53,22 @@ fun ProposalEditorScreen(
     var isAiAssistLoading by remember { mutableStateOf(false) }
     var isEditingSuggestion by remember { mutableStateOf(false) }
     var editableSuggestionText by remember { mutableStateOf("") }
+    var aiSuggestionReaction by remember { mutableStateOf<String?>(null) }
 
     fun runAiAssist(prompt: String) {
         if (isAiAssistLoading) return
         isAiAssistLoading = true
         aiAssistText = null
         isEditingSuggestion = false
+        aiSuggestionReaction = null
         scope.launch {
             try {
                 val response = GeminiService.getResponse(emptyList(), prompt)
                 aiAssistText = response
                 editableSuggestionText = response
+                if (response.startsWith("AI is unavailable right now")) {
+                    Toast.makeText(context, "AI is offline — showing a saved suggestion instead", Toast.LENGTH_LONG).show()
+                }
             } catch (e: Exception) {
                 aiAssistText = "AI is unavailable right now — showing a general suggestion instead."
                 editableSuggestionText = aiAssistText ?: ""
@@ -259,6 +264,18 @@ fun ProposalEditorScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            vm.askAiAboutProposal(ngoName, title, body, ngoTemplateUrl)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, KindlyInk)
+                    ) {
+                        Text("OPEN AI ASSISTANT", fontFamily = GoogleSans, fontWeight = FontWeight.Bold, color = KindlyInk, fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
                             runAiAssist("Draft a comprehensive fundraising proposal for NGO $ngoName. Current Title: $title. Notes/Body: $body. Template link: $ngoTemplateUrl")
                         },
                         enabled = !isAiAssistLoading,
@@ -350,6 +367,46 @@ fun ProposalEditorScreen(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
+                                if (aiSuggestionReaction == null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(
+                                            onClick = { aiSuggestionReaction = "HELPFUL" },
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                text = "HELPFUL",
+                                                fontFamily = GoogleSans,
+                                                fontSize = 11.sp,
+                                                color = KindlyTeal
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { aiSuggestionReaction = "NOT HELPFUL" },
+                                            contentPadding = PaddingValues(0.dp)
+                                        ) {
+                                            Text(
+                                                text = "NOT HELPFUL",
+                                                fontFamily = GoogleSans,
+                                                fontSize = 11.sp,
+                                                color = KindlyCoral
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Thanks for your feedback",
+                                        fontFamily = GoogleSans,
+                                        fontSize = 10.sp,
+                                        color = KindlySage
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -381,6 +438,7 @@ fun ProposalEditorScreen(
                                         onClick = {
                                             aiAssistText = null
                                             isEditingSuggestion = false
+                                            Toast.makeText(context, "Suggestion discarded", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(8.dp),
@@ -507,6 +565,7 @@ fun ProposalEditorScreen(
                                 )
                                 if (success) {
                                     Toast.makeText(context, "Proposal saved as draft", Toast.LENGTH_SHORT).show()
+                                    vm.addFeedNotification("PROPOSAL DRAFT SAVED: ${trimmedTitle}")
                                     vm.editingProposalId = null
                                     vm.selectedNgoId = null
                                     vm.navigateBack()
@@ -523,6 +582,7 @@ fun ProposalEditorScreen(
                                 )
                                 if (newId != null) {
                                     Toast.makeText(context, "Proposal saved as draft", Toast.LENGTH_SHORT).show()
+                                    vm.addFeedNotification("PROPOSAL DRAFT SAVED: ${trimmedTitle}")
                                     vm.editingProposalId = null
                                     vm.selectedNgoId = null
                                     vm.navigateBack()

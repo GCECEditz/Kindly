@@ -14,9 +14,14 @@ import java.util.concurrent.TimeUnit
 
 object GeminiService {
     private const val TAG = "GeminiService"
-    // Working model ID rotation: tries "gemini-2.5-flash" first, falls back to "gemini-2.0-flash" on 404/not-found.
-    private const val MODEL_PRIMARY = "gemini-3.5-flash-lite"
-    private const val MODEL_FALLBACK = "gemini-3.0-flash-lite"
+    // Tried top to bottom; first success wins. 3.5 Flash-Lite per team decision, 3-flash as the requested fallback,
+    // older flash models kept as a final safety net if Google retires an ID.
+    private val MODEL_ROTATION = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash"
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
@@ -36,21 +41,18 @@ object GeminiService {
             return@withContext "AI is unavailable right now — showing a general suggestion instead.\n\n${getSimulatedResponse(prompt)}"
         }
 
-        val primaryResult = callGeminiModel(apiKey, chatHistory, prompt, MODEL_PRIMARY)
-        if (primaryResult.isSuccess) {
-            return@withContext primaryResult.getOrThrow()
-        } else {
-            val errMessage = primaryResult.exceptionOrNull()?.message ?: ""
-            Log.w(TAG, "Primary model $MODEL_PRIMARY failed ($errMessage). Trying fallback $MODEL_FALLBACK.")
-            
-            val fallbackResult = callGeminiModel(apiKey, chatHistory, prompt, MODEL_FALLBACK)
-            if (fallbackResult.isSuccess) {
-                return@withContext fallbackResult.getOrThrow()
+        for (modelId in MODEL_ROTATION) {
+            val result = callGeminiModel(apiKey, chatHistory, prompt, modelId)
+            if (result.isSuccess) {
+                return@withContext result.getOrThrow()
             } else {
-                Log.e(TAG, "Both Gemini models failed. Falling back to offline assistant.", fallbackResult.exceptionOrNull())
-                return@withContext "AI is unavailable right now — showing a general suggestion instead.\n\n${getSimulatedResponse(prompt)}"
+                val errMessage = result.exceptionOrNull()?.message ?: ""
+                Log.w(TAG, "Model $modelId failed ($errMessage).")
             }
         }
+
+        Log.e(TAG, "All Gemini models failed in rotation. Falling back to offline assistant.")
+        "AI is unavailable right now — showing a general suggestion instead.\n\n${getSimulatedResponse(prompt)}"
     }
 
     private fun callGeminiModel(apiKey: String, chatHistory: List<ChatMessage>, prompt: String, modelId: String): Result<String> {

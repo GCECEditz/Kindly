@@ -418,6 +418,7 @@ fun RealDonationHistoryCard(
                                         "DONATION"
                                     )
                                     Toast.makeText(context, "Donation retracted", Toast.LENGTH_SHORT).show()
+                                    vm.addFeedNotification("DONATION RETRACTED: ${KindlyUtils.formatRm(donation.amount)} to ${item.ngoName}")
                                     onStatusUpdated()
                                 } else {
                                     Toast.makeText(context, "Failed to retract donation", Toast.LENGTH_SHORT).show()
@@ -618,6 +619,7 @@ fun RealDonationHistoryCard(
                                                 showMenu = false
                                                 scope.launch {
                                                     DonationRepository.updateDonationStatus(donation.donationId, Statuses.Donation.REFUNDED)
+                                                    Toast.makeText(context, "Marked REFUNDED (test) — excluded from totals", Toast.LENGTH_SHORT).show()
                                                     onStatusUpdated()
                                                 }
                                             }
@@ -628,6 +630,7 @@ fun RealDonationHistoryCard(
                                                 showMenu = false
                                                 scope.launch {
                                                     DonationRepository.updateDonationStatus(donation.donationId, Statuses.Donation.VOIDED)
+                                                    Toast.makeText(context, "Marked VOIDED (test) — excluded from totals", Toast.LENGTH_SHORT).show()
                                                     onStatusUpdated()
                                                 }
                                             }

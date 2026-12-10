@@ -3,6 +3,7 @@ package com.example.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,7 @@ fun DonationScreen(
     var campaigns by remember { mutableStateOf<List<DonationCampaignItem>>(emptyList()) }
     var recentDonations by remember { mutableStateOf<List<DonationDisplayItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isError by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
 
@@ -52,29 +54,35 @@ fun DonationScreen(
     fun loadData() {
         scope.launch {
             isLoading = true
-            val userId = KindlyUtils.currentUserUid()
-            DonationRepository.expireStalePending(userId)
-            totalDonated = DonationRepository.sumConfirmedByDonor(userId)
-            donationsCount = DonationRepository.countConfirmedByDonor(userId)
-            val campList = DonationRepository.listCampaigns(userId)
-            campaigns = campList
+            isError = false
+            try {
+                val userId = KindlyUtils.currentUserUid()
+                DonationRepository.expireStalePending(userId)
+                totalDonated = DonationRepository.sumConfirmedByDonor(userId)
+                donationsCount = DonationRepository.countConfirmedByDonor(userId)
+                val campList = DonationRepository.listCampaigns(userId)
+                campaigns = campList
 
-            val rawDonations = DonationRepository.getMyDonations(userId).take(2)
-            val campMap = campList.associateBy { it.ngoId }
+                val rawDonations = DonationRepository.getMyDonations(userId).take(2)
+                val campMap = campList.associateBy { it.ngoId }
 
-            recentDonations = rawDonations.map { d ->
-                val camp = campMap[d.ngoId]
-                val ngoName = camp?.ngoName ?: d.ngoId
-                val title = camp?.title ?: ngoName
-                val initials = deriveInitials(ngoName)
-                DonationDisplayItem(
-                    donation = d,
-                    ngoName = ngoName,
-                    ngoInitials = initials,
-                    campaignTitle = title
-                )
+                recentDonations = rawDonations.map { d ->
+                    val camp = campMap[d.ngoId]
+                    val ngoName = camp?.ngoName ?: d.ngoId
+                    val title = camp?.title ?: ngoName
+                    val initials = deriveInitials(ngoName)
+                    DonationDisplayItem(
+                        donation = d,
+                        ngoName = ngoName,
+                        ngoInitials = initials,
+                        campaignTitle = title
+                    )
+                }
+            } catch (e: Exception) {
+                isError = true
+            } finally {
+                isLoading = false
             }
-            isLoading = false
         }
     }
 
@@ -168,7 +176,42 @@ fun DonationScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
 
-            // ACTIVE CAMPAIGNS section label
+            if (isError) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                            .clickable { loadData() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Couldn't load donation data — tap to retry",
+                            fontFamily = GoogleSans,
+                            fontSize = 14.sp,
+                            color = KindlyCoral,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else if (campaigns.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No campaigns available right now.",
+                            fontFamily = GoogleSans,
+                            fontSize = 13.sp,
+                            color = KindlySage
+                        )
+                    }
+                }
+            } else {
+                // ACTIVE CAMPAIGNS section label
             item {
                 Text(
                     text = "ACTIVE CAMPAIGNS",
@@ -338,6 +381,7 @@ fun DonationScreen(
                     )
                 }
             }
+          }
         }
     }
 }

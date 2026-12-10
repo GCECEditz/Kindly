@@ -8,6 +8,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -953,6 +954,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val aiChatText: StateFlow<String> = _chatText.asStateFlow()
     val isAiLoading = _isAiLoading.asStateFlow()
 
+    private val _aiSnackbar = MutableStateFlow<String?>(null)
+    val aiSnackbar = _aiSnackbar.asStateFlow()
+    fun consumeAiSnackbar() { _aiSnackbar.value = null }
+
+    val aiReactions = mutableStateMapOf<String, String>()
+    fun setAiReaction(messageId: String, reaction: String) { aiReactions[messageId] = reaction }
+
     var currentAiContextType by mutableStateOf(Statuses.Ai.CONTEXT_GENERAL)
     var currentAiConversationId by mutableStateOf<String?>(null)
 
@@ -1154,6 +1162,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var _isPendingAiFromBudget = false
 
+    fun askAiAboutProposal(ngoName: String, title: String, body: String, templateUrl: String) {
+        currentAiContextType = Statuses.Ai.CONTEXT_PROPOSAL
+        loadAiContext(Statuses.Ai.CONTEXT_PROPOSAL)
+        val promptText = buildString {
+            append("Please help me draft a fundraising proposal for NGO $ngoName. ")
+            append("Current Title: ${title.ifBlank { "(none yet)" }}. ")
+            append("Notes/Body: ${body.ifBlank { "(none yet)" }}. ")
+            append("Template link: $templateUrl")
+        }
+        onChatTextChange(promptText)
+        navigateTo(Screen.AskAi)
+    }
+
     fun askAiAboutBudget(budget: Budget) {
         currentAiContextType = Statuses.Ai.CONTEXT_BUDGET
         loadAiContext(Statuses.Ai.CONTEXT_BUDGET)
@@ -1297,8 +1318,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM-dd HH:mm"))
                 )
                 _chatMessages.update { chat_msgs -> chat_msgs + aiMsg }
+                _aiSnackbar.value = if (aiResponse.startsWith("AI is unavailable right now")) {
+                    "AI offline — showing a saved suggestion"
+                } else {
+                    "Kindly AI replied — transcript saved"
+                }
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Gemini API call failed", e)
+                _chatMessages.update { msgs -> msgs + ChatMessage(
+                    id = "msg_${UUID.randomUUID()}",
+                    text = "Sorry — I couldn't reach the AI service just now. Please try again in a minute.",
+                    isUser = false,
+                    senderName = "Kindly AI",
+                    initials = "AI",
+                    timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MMM-dd HH:mm"))
+                ) }
+                _aiSnackbar.value = "Couldn't reach the AI — please try again"
             } finally {
                 _isAiLoading.value = false
             }

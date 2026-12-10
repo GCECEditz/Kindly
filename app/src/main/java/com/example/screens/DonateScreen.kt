@@ -633,6 +633,7 @@ fun DonateScreen(
 
                             if (success) {
                                 Toast.makeText(context, "Donation updated", Toast.LENGTH_SHORT).show()
+                                vm.addFeedNotification("DONATION UPDATED: ${KindlyUtils.formatRm(amount)} — ${currentCampaign.title}")
                                 vm.editingDonationId = null
                                 isProcessing = false
                                 vm.navigateBack()

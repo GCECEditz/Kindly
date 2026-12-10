@@ -128,24 +128,6 @@ class MainActivity : ComponentActivity() {
                                 onNavigate = { screen -> vm.navigateTo(screen) },
                             )
                         }
-                    },
-                    floatingActionButton = {
-                        if (showBottomBar && vm.currentScreen != Screen.AskAi) {
-                            FloatingActionButton(
-                                onClick = {
-                                    vm.currentAiContextType = Statuses.Ai.CONTEXT_GENERAL
-                                    vm.loadAiContext(Statuses.Ai.CONTEXT_GENERAL)
-                                    vm.navigateTo(Screen.AskAi)
-                                },
-                                containerColor = KindlyTeal,
-                                contentColor = Color.White
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ChatBubble,
-                                    contentDescription = "Open AI Assistant"
-                                )
-                            }
-                        }
                     }
                 ) { innerPadding ->
                     Crossfade(

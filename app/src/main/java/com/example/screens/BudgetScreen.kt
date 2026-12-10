@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -178,29 +177,14 @@ fun BudgetScreen(
             }
         }
 
-        // Actionable Icons at the bottom row (Ask AI & Add link / Create New)
+        // Actionable Icons at the bottom row (Add link / Create New)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Ask AI button
-            IconButton(
-                onClick = { vm.navigateTo(Screen.AskAi) },
-                modifier = Modifier
-                    .size(54.dp)
-                    .border(1.dp, KindlyMist, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ChatBubble,
-                    contentDescription = stringResource(R.string.content_desc_askAI),
-                    tint = KindlyInk,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
             var showCreateMenu by remember { mutableStateOf(false) }
 
             // Create dropdown button
