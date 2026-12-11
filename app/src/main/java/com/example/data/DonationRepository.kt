@@ -397,16 +397,22 @@ object DonationRepository {
         }
     }
 
-    suspend fun recomputeNgoTotals(donorId: String): List<NgoTotal> = withContext(Dispatchers.IO) {
+    suspend fun recomputeNgoTotals(
+        donorId: String,
+        targetNgoId: String? = null
+    ): List<NgoTotal> = withContext(Dispatchers.IO) {
         val cleanDonorId = donorId.trim().lowercase()
         if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext emptyList()
         try {
             KindlyUtils.ensureUserRow(cleanDonorId)
             val confirmedDonations = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
-                .select() {
+                .select {
                     filter {
                         eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.CONFIRMED)
+                        if (!targetNgoId.isNullOrBlank()) {
+                            eq("ngo_id", targetNgoId)
+                        }
                     }
                 }
                 .decodeList<Donation>()
@@ -425,67 +431,19 @@ object DonationRepository {
                 if (!ngoNameMap.containsKey(id)) ngoNameMap[id] = name
             }
 
-            val grouped = confirmedDonations.groupBy { it.ngoId }
-            val result = mutableListOf<NgoTotal>()
-
-            for ((ngoId, list) in grouped) {
+            confirmedDonations.groupBy { it.ngoId }.map { (ngoId, list) ->
                 val confirmedSum = list.sumOf { it.amount }
                 val ngoName = ngoNameMap[ngoId] ?: ngoId
                 val split = KindlyUtils.splitFees(confirmedSum)
 
-                try {
-                    @Serializable
-                    data class UpdateProgress(
-                        @SerialName("starting_amount") val startingAmount: Double,
-                        @SerialName("updated_at") val updatedAt: String
-                    )
-
-                    val existingProgress = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
-                        .select() {
-                            filter {
-                                eq("created_by", cleanDonorId)
-                                eq("ngo_id", ngoId)
-                            }
-                        }
-                        .decodeList<FundraisingProgress>()
-
-                    val nowStr = Instant.now().toString()
-                    if (existingProgress.isNotEmpty()) {
-                        SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).update(UpdateProgress(confirmedSum, nowStr)) {
-                            filter {
-                                eq("created_by", cleanDonorId)
-                                eq("ngo_id", ngoId)
-                            }
-                        }
-                    } else {
-                        val newProgress = FundraisingProgress(
-                            progressId = UUID.randomUUID().toString(),
-                            ngoId = ngoId,
-                            createdBy = cleanDonorId,
-                            startingAmount = confirmedSum,
-                            goalAmount = 500.0,
-                            donationChannelUrl = "https://kindly.org/donate/$ngoId",
-                            createdAt = nowStr,
-                            updatedAt = nowStr
-                        )
-                        SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).insert(newProgress)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error updating ${DbTables.FUNDRAISING_PROGRESS} for NGO $ngoId: ${e.message}", e)
-                }
-
-                result.add(
-                    NgoTotal(
-                        ngoId = ngoId,
-                        ngoName = ngoName,
-                        confirmedSum = confirmedSum,
-                        fee = split.platformFee,
-                        toNgo = split.ngoShare
-                    )
+                NgoTotal(
+                    ngoId = ngoId,
+                    ngoName = ngoName,
+                    confirmedSum = confirmedSum,
+                    fee = split.platformFee,
+                    toNgo = split.ngoShare
                 )
             }
-
-            result
         } catch (e: Exception) {
             Log.e(TAG, "Error in recomputeNgoTotals: ${e.message}", e)
             emptyList()

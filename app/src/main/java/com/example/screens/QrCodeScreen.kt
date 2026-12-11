@@ -932,7 +932,7 @@ fun QrCodeScreen(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        text = "📄 GENERATE REPORT",
+                        text = "GENERATE REPORT",
                         fontFamily = GoogleSans,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp

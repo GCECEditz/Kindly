@@ -48,6 +48,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import com.example.data.Donation
 
 private const val MAX_TOTAL_CHARS = 120_000
 private const val MAX_RANGE_PER_TAB = "A1:AZ1000"
@@ -668,60 +669,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             SupabaseClient.client.postgrest.from(DbTables.PAYMENT_TRANSACTIONS).insert(txn)
 
-            com.example.data.DonationRepository.recomputeNgoTotals(userId)
-            com.example.data.KindlyUtils.logActivity(userId, "DONATION CONFIRMED", "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName", "DONATION")
+            // 1. Log donation & activity (recomputeNgoTotals won't overwrite fundraising_progress anymore)
+            com.example.data.DonationRepository.recomputeNgoTotals(userId, ngoId)
+            com.example.data.KindlyUtils.logActivity(
+                userId,
+                "DONATION CONFIRMED",
+                "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName",
+                "DONATION"
+            )
+
+// 2. Fetch the latest active campaign row for this NGO
+            val existingProgress = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                .select {
+                    filter {
+                        eq("ngo_id", ngoId)
+                    }
+                    order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(1)
+                }
+                .decodeList<FundraisingProgress>()
+
+            val currentCampaign = existingProgress.firstOrNull()
+            val prevRaised = currentCampaign?.startingAmount ?: 0.0
+            val goalAmount = currentCampaign?.goalAmount ?: 500.0
+            val newRaised = prevRaised + donationAmount
+
+            if (currentCampaign != null) {
+                @Serializable
+                data class UpdateStarting(
+                    @SerialName("starting_amount") val startingAmount: Double,
+                    @SerialName("updated_at") val updatedAt: String
+                )
+                SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).update(
+                    UpdateStarting(startingAmount = newRaised, updatedAt = nowStr)
+                ) {
+                    filter {
+                        eq("progress_id", currentCampaign.progressId)
+                    }
+                }
+            } else {
+                @Serializable
+                data class InsertNewProgress(
+                    @SerialName("progress_id") val progressId: String,
+                    @SerialName("ngo_id") val ngoId: String,
+                    @SerialName("created_by") val createdBy: String,
+                    @SerialName("starting_amount") val startingAmount: Double,
+                    @SerialName("goal_amount") val goalAmount: Double,
+                    @SerialName("donation_channel_url") val donationChannelUrl: String,
+                    @SerialName("created_at") val createdAt: String,
+                    @SerialName("updated_at") val updatedAt: String
+                )
+                SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).insert(
+                    InsertNewProgress(
+                        progressId = UUID.randomUUID().toString(),
+                        ngoId = ngoId,
+                        createdBy = userId,
+                        startingAmount = newRaised,
+                        goalAmount = 500.0,
+                        donationChannelUrl = selectedNgo.website,
+                        createdAt = nowStr,
+                        updatedAt = nowStr
+                    )
+                )
+            }
 
             withContext(Dispatchers.Main) {
-
-                // Dashboard simulation update
-//                fundsRaised += donationAmount
-//                donorsReached += 1
-
-                // Create donation notification
                 val donationMessage =
                     "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
 
                 addFeedNotification(donationMessage)
 
-                // Retrieve NGO-specific fundraising progress
-                val previousAmount =
-                    qrSessionRaisedAmounts[ngoId]
+                // Force reload progress from database to refresh and reset all modified variables
+                qrLoadedNgoIds.remove(ngoId)
+                loadFundraisingProgress(ngoId)
 
-                val goalAmount =
-                    qrSessionGoalAmounts[ngoId]
-
-                if (previousAmount != null &&
-                    goalAmount != null &&
-                    goalAmount > 0.0
-                ) {
-                    val currentAmount =
-                        previousAmount + donationAmount
-
-                    // Update session fundraising progress
-                    qrSessionRaisedAmounts[ngoId] =
-                        currentAmount
-
-                    qrSessionMyDonations[ngoId] =
-                        (qrSessionMyDonations[ngoId] ?: 0.0) +
-                                donationAmount
-
-                    // Update the currently displayed NGO
-                    if (selectedNgo.id == ngoId) {
-                        qrRaisedAmount = currentAmount
-
-                        qrMyDonation =
-                            qrSessionMyDonations[ngoId] ?: 0.0
-                    }
-
-                    // Generate milestone notification
-                    checkFundraisingMilestone(
-                        ngoId = ngoId,
-                        ngoName = ngoName,
-                        previousAmount = previousAmount,
-                        currentAmount = currentAmount,
-                        goalAmount = goalAmount
-                    )
-                }
+                checkFundraisingMilestone(
+                    ngoId = ngoId,
+                    ngoName = ngoName,
+                    previousAmount = prevRaised,
+                    currentAmount = newRaised,
+                    goalAmount = if (existingProgress.isNotEmpty()) existingProgress.first().goalAmount else 500.0
+                )
             }
 
             donationAmount
@@ -784,8 +812,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     filter {
                         eq("ngo_id", ngoId)
                     }
+                    order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    limit(1)
                 }
                 .decodeList<FundraisingProgress>()
+
 
             // UPDATED: Separate payloads for update vs. insert
             if (existing.isNotEmpty()) {
@@ -817,6 +848,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             withContext(Dispatchers.Main) {
+                if (startingAmount == 0.0) {
+                    milestonePrefs.edit().remove(getMilestoneKey(ngoId, goalAmount)).apply()
+                }
+
                 qrRaisedAmount = startingAmount
                 qrGoalAmount = goalAmount
                 qrContent = trimmedUrl
@@ -861,6 +896,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             withContext(Dispatchers.Main) {
+                milestonePrefs.edit().remove(getMilestoneKey(ngoId, qrGoalAmount)).apply()
                 qrLoadedNgoIds.remove(ngoId)
                 qrRaisedAmount = 0.0
                 qrGoalAmount = 500.0
@@ -989,195 +1025,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 // LOAD FUNDRAISING PROGRESS
 // =======================================================
-    fun loadFundraisingProgress(
-        ngoId: String = selectedNgo.id
-    ) {
+fun loadFundraisingProgress(
+    ngoId: String = selectedNgo.id
+) {
+    // ===================================================
+    // CHECK SESSION FIRST
+    // ===================================================
+    if (qrLoadedNgoIds.contains(ngoId)) {
+        qrRaisedAmount = qrSessionRaisedAmounts[ngoId] ?: 0.0
+        qrMyDonation = qrSessionMyDonations[ngoId] ?: 0.0
+        qrGoalAmount = qrSessionGoalAmounts[ngoId] ?: 500.0
+        qrContent = qrSessionContents[ngoId] ?: selectedNgo.website
+        qrError = null
+        return
+    }
 
-        // ===================================================
-        // CHECK SESSION FIRST
-        // ===================================================
+    // ===================================================
+    // FIRST TIME OPENING THIS NGO
+    // LOAD SUPABASE / DEFAULT DATA
+    // ===================================================
+    viewModelScope.launch {
+        qrIsLoading = true
+        qrError = null
 
-        if (qrLoadedNgoIds.contains(ngoId)) {
-
-            qrRaisedAmount =
-                qrSessionRaisedAmounts[ngoId]
-                    ?: 0.0
-
-            qrMyDonation =
-                qrSessionMyDonations[ngoId]
-                    ?: 0.0
-
-            qrGoalAmount =
-                qrSessionGoalAmounts[ngoId]
-                    ?: 500.0
-
-            qrContent =
-                qrSessionContents[ngoId]
-                    ?: selectedNgo.website
-
-            qrError = null
-
-            return
-        }
-
-
-        // ===================================================
-        // FIRST TIME OPENING THIS NGO
-        // LOAD SUPABASE / DEFAULT DATA
-        // ===================================================
-
-        viewModelScope.launch {
-
-            qrIsLoading = true
-            qrError = null
-
-            try {
-
-                val records =
-                    withContext(Dispatchers.IO) {
-
-                        SupabaseClient.client
-                            .postgrest.from(DbTables.FUNDRAISING_PROGRESS)
-                            .select {
-
-                                filter {
-
-                                    eq(
-                                        "ngo_id",
-                                        ngoId
-                                    )
-                                }
-                            }
-                            .decodeList<FundraisingProgress>()
+        try {
+            // Fetch ONLY the latest active campaign row for this NGO
+            val activeCampaign = withContext(Dispatchers.IO) {
+                SupabaseClient.client
+                    .postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                    .select {
+                        filter {
+                            eq("ngo_id", ngoId)
+                        }
+                        order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                        limit(1)
                     }
-
-
-                // ===================================================
-                // NO SUPABASE DATA
-                // USE DEFAULT DEMO VALUE
-                // ===================================================
-
-                if (records.isEmpty()) {
-                    qrRaisedAmount = 0.0
-                    qrGoalAmount = 500.0
-                    qrContent = selectedNgo.website
-                    qrMyDonation = 0.0
-                    qrError = "No campaign progress record found. Please configure campaign details."
-                }
-
-                // ===================================================
-                // SUPABASE DATA FOUND
-                // ===================================================
-
-                else {
-
-                    qrRaisedAmount =
-                        records.sumOf {
-                            it.raised_amount
-                        }
-
-
-                    qrGoalAmount =
-                        records
-                            .firstOrNull {
-                                it.goal_amount > 0.0
-                            }
-                            ?.goal_amount
-                            ?: records.first()
-                                .goal_amount
-
-
-                    qrContent =
-                        records
-                            .firstOrNull {
-                                it.qr_content
-                                    .isNotBlank()
-                            }
-                            ?.qr_content
-                            ?: selectedNgo.website
-
-
-                    val currentUserId =
-                        loggedInEmail.trim()
-
-
-                    qrMyDonation =
-
-                        if (
-                            currentUserId.isBlank()
-                        ) {
-
-                            0.0
-
-                        } else {
-
-                            records
-                                .filter {
-
-                                    it.user_id.equals(
-                                        currentUserId,
-                                        ignoreCase = true
-                                    )
-                                }
-                                .sumOf {
-
-                                    it.raised_amount
-
-                                }
-                        }
-                }
-
-
-                // ===================================================
-                // SAVE INITIAL RESULT INTO SESSION
-                // ===================================================
-
-                qrSessionRaisedAmounts[ngoId] =
-                    qrRaisedAmount
-
-                qrSessionMyDonations[ngoId] =
-                    qrMyDonation
-
-                qrSessionGoalAmounts[ngoId] =
-                    qrGoalAmount
-
-                qrSessionContents[ngoId] =
-                    qrContent
-
-                qrLoadedNgoIds.add(
-                    ngoId
-                )
-
+                    .decodeList<FundraisingProgress>()
+                    .firstOrNull()
             }
 
-            catch (e: Exception) {
-
-                Log.e(
-                    "MainViewModel",
-                    "Failed to load fundraising progress",
-                    e
-                )
-
+            if (activeCampaign == null) {
                 qrRaisedAmount = 0.0
                 qrGoalAmount = 500.0
                 qrContent = selectedNgo.website
                 qrMyDonation = 0.0
+                qrError = "No campaign progress record found. Please configure campaign details."
+            } else {
+                qrRaisedAmount = activeCampaign.raised_amount
+                qrGoalAmount = if (activeCampaign.goal_amount > 0.0) activeCampaign.goal_amount else 500.0
+                qrContent = activeCampaign.qr_content.ifBlank { selectedNgo.website }
 
-                qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
-                qrSessionMyDonations[ngoId] = qrMyDonation
-                qrSessionGoalAmounts[ngoId] = qrGoalAmount
-                qrSessionContents[ngoId] = qrContent
-                qrLoadedNgoIds.add(ngoId)
+                // Calculate user's personal donations strictly within this active campaign's timeframe
+                val currentUserId = loggedInEmail.trim().lowercase()
+                qrMyDonation = if (currentUserId.isBlank()) {
+                    0.0
+                } else {
+                    withContext(Dispatchers.IO) {
+                        val campaignStart = activeCampaign.createdAt
+                        val myDonations = SupabaseClient.client
+                            .postgrest.from(DbTables.DONATIONS)
+                            .select {
+                                filter {
+                                    eq("ngo_id", ngoId)
+                                    eq("donor_id", currentUserId)
+                                    eq("status", Statuses.Donation.CONFIRMED)
+                                    // Only count donations made since this campaign started
+                                    if (!campaignStart.isNullOrBlank()) {
+                                        gte("created_at", campaignStart)
+                                    }
+                                }
+                            }
+                            .decodeList<Donation>()
 
-                qrError = "Supabase unavailable. Please configure campaign details."
+                        myDonations.sumOf { it.amount }
+                    }
+                }
             }
 
-            finally {
+            // ===================================================
+            // SAVE INITIAL RESULT INTO SESSION
+            // ===================================================
+            qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
+            qrSessionMyDonations[ngoId] = qrMyDonation
+            qrSessionGoalAmounts[ngoId] = qrGoalAmount
+            qrSessionContents[ngoId] = qrContent
+            qrLoadedNgoIds.add(ngoId)
 
-                qrIsLoading = false
-            }
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to load fundraising progress", e)
+
+            qrRaisedAmount = 0.0
+            qrGoalAmount = 500.0
+            qrContent = selectedNgo.website
+            qrMyDonation = 0.0
+
+            qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
+            qrSessionMyDonations[ngoId] = qrMyDonation
+            qrSessionGoalAmounts[ngoId] = qrGoalAmount
+            qrSessionContents[ngoId] = qrContent
+            qrLoadedNgoIds.add(ngoId)
+
+            qrError = "Supabase unavailable. Please configure campaign details."
+        } finally {
+            qrIsLoading = false
         }
     }
+}
 
 
 

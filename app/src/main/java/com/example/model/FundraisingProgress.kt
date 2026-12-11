@@ -9,7 +9,7 @@ data class FundraisingProgress(
     @SerialName("ngo_id") val ngoId: String,
     @SerialName("created_by") val createdBy: String,
     @SerialName("starting_amount") val startingAmount: Double = 0.0,
-    @SerialName("goal_amount") val goalAmount: Double = 500.0,
+    @SerialName("goal_amount") val goalAmount: Double,
     @SerialName("donation_channel_url") val donationChannelUrl: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null
