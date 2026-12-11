@@ -690,48 +690,149 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun setDefaultQrProgress(ngoId: String) {
+    // Donor Count and Days Remaining for QrCodeScreen
+    var qrDonorCount by mutableStateOf(0)
+        private set
 
-        when (ngoId) {
+    var qrDaysRemaining by mutableStateOf(30)
+        private set
 
-            "mt_miriam" -> {
-                qrRaisedAmount = 350.0
-                qrGoalAmount = 500.0
-                qrContent = "https://mountmiriam.com"
+    suspend fun saveManualProgressRecord(
+        ngoId: String,
+        startingAmount: Double,
+        goalAmount: Double,
+        donationChannelUrl: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (goalAmount <= 0.0) {
+            return@withContext Result.failure(IllegalArgumentException("Goal amount must be greater than zero."))
+        }
+        val trimmedUrl = donationChannelUrl.trim()
+        if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://"))) {
+            return@withContext Result.failure(IllegalArgumentException("Donation channel link must be a valid http/https URL."))
+        }
+        try {
+            val cleanUserId = loggedInEmail.trim().lowercase().ifBlank { "system_admin" }
+            KindlyUtils.ensureUserRow(cleanUserId)
+            val nowStr = Instant.now().toString()
+
+            // NEW: Two separate data classes instead of UpsertProgress
+            @Serializable
+            data class InsertProgress(
+                @SerialName("progress_id") val progressId: String,
+                @SerialName("ngo_id") val ngoId: String,
+                @SerialName("created_by") val createdBy: String,
+                @SerialName("starting_amount") val startingAmount: Double,
+                @SerialName("goal_amount") val goalAmount: Double,
+                @SerialName("donation_channel_url") val donationChannelUrl: String,
+                @SerialName("created_at") val createdAt: String,
+                @SerialName("updated_at") val updatedAt: String
+            )
+
+            @Serializable
+            data class UpdateProgress(
+                @SerialName("created_by") val createdBy: String,
+                @SerialName("starting_amount") val startingAmount: Double,
+                @SerialName("goal_amount") val goalAmount: Double,
+                @SerialName("donation_channel_url") val donationChannelUrl: String,
+                @SerialName("updated_at") val updatedAt: String
+            )
+
+            // Check existing record
+            val existing = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                .select {
+                    filter {
+                        eq("ngo_id", ngoId)
+                    }
+                }
+                .decodeList<FundraisingProgress>()
+
+            // UPDATED: Separate payloads for update vs. insert
+            if (existing.isNotEmpty()) {
+                val existingRecord = existing.first()
+                val updatePayload = UpdateProgress(
+                    createdBy = cleanUserId,
+                    startingAmount = startingAmount,
+                    goalAmount = goalAmount,
+                    donationChannelUrl = trimmedUrl,
+                    updatedAt = nowStr
+                )
+                SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).update(updatePayload) {
+                    filter {
+                        eq("progress_id", existingRecord.progressId)
+                    }
+                }
+            } else {
+                val insertPayload = InsertProgress(
+                    progressId = UUID.randomUUID().toString(),
+                    ngoId = ngoId,
+                    createdBy = cleanUserId,
+                    startingAmount = startingAmount,
+                    goalAmount = goalAmount,
+                    donationChannelUrl = trimmedUrl,
+                    createdAt = nowStr,
+                    updatedAt = nowStr
+                )
+                SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).insert(insertPayload)
             }
 
-            "habitat" -> {
-                qrRaisedAmount = 225.0
-                qrGoalAmount = 500.0
-                qrContent = "https://habitatfoundation.org.my"
+            withContext(Dispatchers.Main) {
+                qrRaisedAmount = startingAmount
+                qrGoalAmount = goalAmount
+                qrContent = trimmedUrl
+                qrLoadedNgoIds.remove(ngoId)
+                loadFundraisingProgress(ngoId)
             }
 
-            "kawan" -> {
-                qrRaisedAmount = 150.0
-                qrGoalAmount = 500.0
-                qrContent = "https://www.ywampenang.org"
-            }
-
-            "st_nicholas" -> {
-                qrRaisedAmount = 400.0
-                qrGoalAmount = 500.0
-                qrContent = "https://www.stnicholashome.org.my"
-            }
-
-            "wcc" -> {
-                qrRaisedAmount = 275.0
-                qrGoalAmount = 500.0
-                qrContent = "https://www.wccpenang.org"
-            }
-
-            else -> {
-                qrRaisedAmount = 0.0
-                qrGoalAmount = 500.0
-                qrContent = selectedNgo.website
-            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to save manual progress", e)
+            Result.failure(e)
         }
     }
 
+    suspend fun deleteProgressRecord(ngoId: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val existing = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                .select {
+                    filter {
+                        eq("ngo_id", ngoId)
+                    }
+                }
+                .decodeList<FundraisingProgress>()
+
+            if (existing.isNotEmpty()) {
+                val progressId = existing.first().progressId
+                // Delete milestone awards for this progress record
+                try {
+                    SupabaseClient.client.postgrest.from(DbTables.MILESTONE_AWARDS).delete {
+                        filter {
+                            eq("progress_id", progressId)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("MainViewModel", "Failed to delete milestone awards", e)
+                }
+            }
+
+            SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).delete {
+                filter {
+                    eq("ngo_id", ngoId)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                qrLoadedNgoIds.remove(ngoId)
+                qrRaisedAmount = 0.0
+                qrGoalAmount = 500.0
+                qrContent = selectedNgo.website
+                qrMyDonation = 0.0
+                qrDonorCount = 0
+            }
+            true
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to delete progress record", e)
+            false
+        }
+    }
 
     // Read FundraisingProgress table from Supabase
     // =======================================================
@@ -806,14 +907,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // ===================================================
 
                 if (records.isEmpty()) {
-
-                    setDefaultQrProgress(
-                        ngoId
-                    )
-
+                    qrRaisedAmount = 0.0
+                    qrGoalAmount = 500.0
+                    qrContent = selectedNgo.website
                     qrMyDonation = 0.0
-
-                    qrError = null
+                    qrError = "No campaign progress record found. Please configure campaign details."
                 }
 
                 // ===================================================
@@ -909,38 +1007,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     e
                 )
 
-
-                // Use default demo values
-                setDefaultQrProgress(
-                    ngoId
-                )
-
+                qrRaisedAmount = 0.0
+                qrGoalAmount = 500.0
+                qrContent = selectedNgo.website
                 qrMyDonation = 0.0
 
+                qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
+                qrSessionMyDonations[ngoId] = qrMyDonation
+                qrSessionGoalAmounts[ngoId] = qrGoalAmount
+                qrSessionContents[ngoId] = qrContent
+                qrLoadedNgoIds.add(ngoId)
 
-                // ===================================================
-                // SAVE DEFAULT INTO SESSION TOO
-                // ===================================================
-
-                qrSessionRaisedAmounts[ngoId] =
-                    qrRaisedAmount
-
-                qrSessionMyDonations[ngoId] =
-                    qrMyDonation
-
-                qrSessionGoalAmounts[ngoId] =
-                    qrGoalAmount
-
-                qrSessionContents[ngoId] =
-                    qrContent
-
-                qrLoadedNgoIds.add(
-                    ngoId
-                )
-
-
-                qrError =
-                    "Demo data displayed - Supabase unavailable."
+                qrError = "Supabase unavailable. Please configure campaign details."
             }
 
             finally {
@@ -949,6 +1027,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+
 
     // Active dropdowns
     var activeProposalNgoId by mutableStateOf<String?>(null)

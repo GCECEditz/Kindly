@@ -154,6 +154,15 @@ fun QrCodeScreen(
         )
     }
 
+    // Dialog States for Manual Initializer & Delete Confirmation
+    var showConfigureDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    var inputStartingAmount by remember(vm.selectedNgo.id, vm.qrRaisedAmount) { mutableStateOf(vm.qrRaisedAmount.toString()) }
+    var inputGoalAmount by remember(vm.selectedNgo.id, vm.qrGoalAmount) { mutableStateOf(vm.qrGoalAmount.toString()) }
+    var inputDonationUrl by remember(vm.selectedNgo.id, vm.qrContent) { mutableStateOf(vm.qrContent) }
+    var configureError by remember { mutableStateOf<String?>(null) }
+
     // ==================================================
     // MAIN SCREEN
     // ==================================================
@@ -219,8 +228,26 @@ fun QrCodeScreen(
                         20.sp,
 
                     color =
-                        KindlyInk
+                        KindlyInk,
+
+                    modifier = Modifier.weight(1f)
                 )
+
+                IconButton(onClick = {
+                    inputStartingAmount = vm.qrRaisedAmount.toString()
+                    inputGoalAmount = vm.qrGoalAmount.toString()
+                    inputDonationUrl = vm.qrContent
+                    configureError = null
+                    showConfigureDialog = true
+                }) {
+                    Text("⚙️", fontSize = 18.sp)
+                }
+
+                IconButton(onClick = {
+                    showDeleteDialog = true
+                }) {
+                    Text("🗑️", fontSize = 18.sp)
+                }
             }
         }
 
@@ -725,6 +752,35 @@ fun QrCodeScreen(
                 )
 
                 // ==================================================
+                // MILESTONE BADGES
+                // ==================================================
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    val milestones = listOf(25, 50, 75, 100)
+                    milestones.forEach { m ->
+                        val achieved = (progressPercent * 100) >= m
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (achieved) KindlyTeal else KindlyMist.copy(alpha = 0.3f),
+                            modifier = Modifier.padding(4.dp)
+                        ) {
+                            Text(
+                                text = "$m% Badge",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (achieved) Color.White else KindlyInk
+                            )
+                        }
+                    }
+                }
+                Spacer(
+                    modifier = Modifier.height(14.dp)
+                )
+
+                // ==================================================
                 // PERSONAL CONTRIBUTION
                 // ==================================================
 
@@ -830,5 +886,109 @@ fun QrCodeScreen(
                 }
             }
         }
+    }
+
+    // ==================================================
+    // CONFIGURE CAMPAIGN DIALOG (MANUAL PROGRESS INITIALIZER)
+    // ==================================================
+    if (showConfigureDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfigureDialog = false },
+            title = { Text("Configure Campaign / Progress", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = inputStartingAmount,
+                        onValueChange = { inputStartingAmount = it },
+                        label = { Text("Starting Raised Amount (RM)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = inputGoalAmount,
+                        onValueChange = { inputGoalAmount = it },
+                        label = { Text("Goal Amount (RM) *must be > 0") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = inputDonationUrl,
+                        onValueChange = { inputDonationUrl = it },
+                        label = { Text("Donation Channel URL (http/https)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (configureError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = configureError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val starting = inputStartingAmount.toDoubleOrNull() ?: 0.0
+                        val goal = inputGoalAmount.toDoubleOrNull() ?: 0.0
+                        if (goal <= 0.0) {
+                            configureError = "Goal amount must be greater than zero."
+                            return@TextButton
+                        }
+                        val url = inputDonationUrl.trim()
+                        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+                            configureError = "Donation channel link must be a valid http/https URL."
+                            return@TextButton
+                        }
+                        scope.launch {
+                            val res = vm.saveManualProgressRecord(vm.selectedNgo.id, starting, goal, url)
+                            if (res.isSuccess) {
+                                showConfigureDialog = false
+                                Toast.makeText(context, "Campaign progress updated successfully", Toast.LENGTH_SHORT).show()
+                            } else {
+                                configureError = res.exceptionOrNull()?.message ?: "Failed to save progress"
+                            }
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfigureDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // ==================================================
+    // DELETE / RESET PROGRESS CONFIRMATION DIALOG
+    // ==================================================
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete Progress Record?", fontWeight = FontWeight.Bold) },
+            text = { Text("This will delete the fundraising progress record for ${vm.selectedNgo.name} and reset its tracking amounts.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val success = vm.deleteProgressRecord(vm.selectedNgo.id)
+                            if (success) {
+                                showDeleteDialog = false
+                                Toast.makeText(context, "Campaign progress record deleted and reset", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Failed to delete progress record", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text("Delete & Reset", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
