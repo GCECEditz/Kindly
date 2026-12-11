@@ -5,11 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import android.util.Log
 import android.util.Patterns
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,7 +63,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.Budget
 import com.example.MainViewModel
 import com.example.R
-import com.example.Screen
 import com.example.ui.theme.KindlyBackground
 import com.example.ui.theme.KindlyInk
 import com.example.ui.theme.KindlyMist
@@ -331,9 +330,9 @@ fun BudgetScreen(
                                 label = { Text(stringResource(R.string.budget_screen_create_budget_description)) },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            //Spacer(modifier = Modifier.height(10.dp))
 
-                            Text(stringResource(R.string.budget_screen_create_budget_allocation), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            //Text(stringResource(R.string.budget_screen_create_budget_allocation), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     },
                     confirmButton = {

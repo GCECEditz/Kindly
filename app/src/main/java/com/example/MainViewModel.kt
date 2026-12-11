@@ -1,10 +1,9 @@
 package com.example
 
-import android.graphics.Bitmap
-import java.io.File
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -13,25 +12,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.api.client.http.javanet.NetHttpTransport
+import com.example.data.AccountRepository
+import com.example.data.AiTranscriptRepository
+import com.example.data.BudgetRecord
+import com.example.data.DbTables
+import com.example.data.KindlyUtils
+import com.example.data.ProfileRepository
+import com.example.data.Statuses
+import com.example.model.ChatMessage
+import com.example.model.FundraisingProgress
+import com.example.model.GoogleSheetObject
+import com.example.model.UserSheetAssociation
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
+import com.google.api.client.http.javanet.NetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import com.google.api.services.sheets.v4.Sheets
-import com.google.api.services.sheets.v4.model.ValueRange
-import com.example.model.ChatMessage
-import com.example.model.GoogleSheetObject
-import com.example.model.UserSheetAssociation
-import com.example.data.AccountRepository
-import com.example.data.AiTranscriptRepository
-import com.example.data.ProfileRepository
-import com.example.data.BudgetRecord
-import com.example.data.DbTables
-import com.example.data.Statuses
-import com.example.data.KindlyUtils
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,17 +37,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.runBlocking
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
-import java.util.UUID
-import kotlin.time.Duration.Companion.seconds
-import com.example.model.FundraisingProgress
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+private const val MAX_TOTAL_CHARS = 120_000
+private const val MAX_RANGE_PER_TAB = "A1:AZ1000"
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -1338,19 +1338,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     NetHttpTransport(),
                     GsonFactory.getDefaultInstance(),
                     currentCredential
-                ).setApplicationName("UniFunder").build()
+                ).setApplicationName("Kindly").build()
 
                 //limited range, but on a real application it would be increased
-                val response: ValueRange = sheetsService.spreadsheets().values()
-                    .get(fileId, "A1:J30")
-                    .execute()
+//                val response: ValueRange = sheetsService.spreadsheets().values()
+//                    .get(fileId, "A1:J30")
+//                    .execute()
+//
+//                val values = response.getValues()
+//                val sheetData = if (values.isNullOrEmpty()) {
+//                    "No data found in sheet."
+//                } else {
+//                    values.joinToString("\n") { row -> row.joinToString(" | ") }
+//                }
 
-                val values = response.getValues()
-                val sheetData = if (values.isNullOrEmpty()) {
-                    "No data found in sheet."
-                } else {
-                    values.joinToString("\n") { row -> row.joinToString(" | ") }
-                }
+                val sheetData = fetchSheetDataForAi(sheetsService, fileId)
 
                 withContext(Dispatchers.Main) {
                     onChatTextChange(
@@ -1382,6 +1384,174 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+
+
+    }
+
+
+    fun fetchSheetDataForAi(sheetsService: Sheets, fileId: String): String {
+        // 1. Fetch tab titles and visibility status
+        val spreadsheet = sheetsService.spreadsheets()
+            .get(fileId)
+            .setFields("sheets.properties(title,hidden)")
+            .execute()
+
+        // 2. Filter out hidden tabs
+        val visibleTabTitles = spreadsheet.sheets
+            ?.filter { it.properties?.hidden != true }
+            ?.mapNotNull { it.properties?.title }
+            .orEmpty()
+
+        if (visibleTabTitles.isEmpty()) {
+            return "No visible tabs found in spreadsheet."
+        }
+
+        // 3. Batch fetch up to A1:AZ1000 for all visible tabs in one network call
+        val ranges = visibleTabTitles.map { title ->
+            "'${title.replace("'", "''")}'!$MAX_RANGE_PER_TAB"
+        }
+
+        val batchResponse = sheetsService.spreadsheets().values()
+            .batchGet(fileId)
+            .setRanges(ranges)
+            .execute()
+
+        val valueRanges = batchResponse.valueRanges.orEmpty()
+        val output = StringBuilder()
+        var currentChars = 0
+
+        // 4. Parse each tab into one or more Markdown tables, respecting the character budget
+        for ((index, valueRange) in valueRanges.withIndex()) {
+            val tabName = visibleTabTitles.getOrNull(index) ?: "Sheet ${index + 1}"
+            val rawRows = valueRange.getValues() ?: continue
+            if (rawRows.isEmpty()) continue
+
+            val formattedTabContent = formatTabWithMultipleTables(tabName, rawRows)
+            if (formattedTabContent.isBlank()) continue
+
+            val section = if (output.isEmpty()) formattedTabContent else "\n\n---\n\n$formattedTabContent"
+
+            if (currentChars + section.length > MAX_TOTAL_CHARS) {
+                val remainingSpace = MAX_TOTAL_CHARS - currentChars
+                if (remainingSpace > 500) {
+                    output.append(section.take(remainingSpace))
+                }
+                output.append("\n\n...[Data truncated to stay within AI context limits]...")
+                break
+            }
+
+            output.append(section)
+            currentChars += section.length
+        }
+
+        return output.toString().ifEmpty { "No data found in any visible tab." }
+    }
+
+    private fun formatTabWithMultipleTables(tabName: String, rawRows: List<List<Any>>): String {
+        // Normalize grid to rectangular String matrix
+        val maxCols = rawRows.maxOfOrNull { it.size } ?: return ""
+        if (maxCols == 0) return ""
+
+        val grid: List<List<String>> = rawRows.map { row ->
+            List(maxCols) { colIdx ->
+                row.getOrNull(colIdx)
+                    ?.toString()
+                    ?.replace("\n", " ")
+                    ?.replace("|", "\\|")
+                    ?.trim()
+                    .orEmpty()
+            }
+        }
+
+        // 1. Split vertically into blocks separated by completely blank rows
+        val verticalBlocks = mutableListOf<List<List<String>>>()
+        var currentBlock = mutableListOf<List<String>>()
+
+        for (row in grid) {
+            if (row.all { it.isEmpty() }) {
+                if (currentBlock.isNotEmpty()) {
+                    verticalBlocks.add(currentBlock)
+                    currentBlock = mutableListOf()
+                }
+            } else {
+                currentBlock.add(row)
+            }
+        }
+        if (currentBlock.isNotEmpty()) verticalBlocks.add(currentBlock)
+
+        // 2. Within each vertical block, split horizontally if 2+ consecutive blank columns separate side-by-side tables
+        val detectedTables = mutableListOf<List<List<String>>>()
+        for (block in verticalBlocks) {
+            detectedTables.addAll(splitSideBySideTables(block))
+        }
+
+        if (detectedTables.isEmpty()) return ""
+
+        // 3. Render each detected sub-table as its own Markdown table
+        val sb = StringBuilder("### Tab: $tabName\n")
+        detectedTables.forEachIndexed { tableIdx, tableRows ->
+            if (detectedTables.size > 1) {
+                sb.append("\n#### Table ${tableIdx + 1}\n")
+            }
+            sb.append(renderMarkdownTable(tableRows)).append("\n")
+        }
+
+        return sb.toString().trimEnd()
+    }
+
+    private fun splitSideBySideTables(block: List<List<String>>): List<List<List<String>>> {
+        val numCols = block.first().size
+        val emptyCol = BooleanArray(numCols) { col -> block.all { it[col].isEmpty() } }
+
+        // Find column ranges separated by 2 or more consecutive empty columns
+        val colRanges = mutableListOf<IntRange>()
+        var startCol = -1
+        var consecutiveEmpty = 0
+
+        for (col in 0 until numCols) {
+            if (emptyCol[col]) {
+                consecutiveEmpty++
+                if (consecutiveEmpty >= 1 && startCol != -1) {
+                    colRanges.add(startCol..(col - consecutiveEmpty))
+                    startCol = -1
+                }
+            } else {
+                if (startCol == -1) startCol = col
+                consecutiveEmpty = 0
+            }
+        }
+        if (startCol != -1) {
+            // Trim trailing empty columns at the far right
+            var endCol = numCols - 1
+            while (endCol >= startCol && emptyCol[endCol]) endCol--
+            if (endCol >= startCol) colRanges.add(startCol..endCol)
+        }
+
+        return colRanges.mapNotNull { range ->
+            val subTable = block.map { row -> row.slice(range) }
+                .filter { row -> row.any { it.isNotEmpty() } } // Drop any leading/trailing blank rows in sub-table
+            subTable.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private fun renderMarkdownTable(rows: List<List<String>>): String {
+        if (rows.isEmpty()) return ""
+        // Trim any trailing all-empty columns specific to this sub-table
+        val lastNonEmptyCol = rows.maxOf { row -> row.indexOfLast { it.isNotEmpty() } }
+        if (lastNonEmptyCol < 0) return ""
+
+        val trimmedRows = rows.map { it.take(lastNonEmptyCol + 1) }
+        val colCount = trimmedRows.first().size
+
+        val sb = StringBuilder()
+        trimmedRows.forEachIndexed { rowIndex, row ->
+            sb.append("| ").append(row.joinToString(" | ")).append(" |\n")
+            if (rowIndex == 0) {
+                val separator = List(colCount) { "---" }.joinToString(" | ")
+                sb.append("| ").append(separator).append(" |\n")
+            }
+        }
+        return sb.toString().trimEnd()
     }
 
     fun resetAiPromptIfPending() {
