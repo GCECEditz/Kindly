@@ -32,6 +32,18 @@ data class NgoRecord(
     val id: String get() = ngoId
 }
 
+@Serializable
+data class NgoDbRecord(
+    @SerialName("ngo_id") val ngoId: String,
+    val name: String,
+    val description: String? = null,
+    @SerialName("contact_email") val email: String,
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("donation_channel_url") val donationChannelUrl: String? = null,
+    @SerialName("document_template_url") val docTemplateUrl: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
 object ProposalRepository {
 
     private val fallbackNgos = listOf(
@@ -72,10 +84,50 @@ object ProposalRepository {
         )
     )
 
+    suspend fun ensureNgoRow(ngoId: String) = withContext(Dispatchers.IO) {
+        val cleanNgoId = ngoId.trim()
+        if (cleanNgoId.isBlank()) return@withContext
+        try {
+            val fallback = fallbackNgos.find { it.ngoId == cleanNgoId }
+            val name = fallback?.name ?: cleanNgoId.replace("_", " ").replaceFirstChar { it.uppercase() }
+            val email = fallback?.email ?: "contact@${cleanNgoId.lowercase()}.org"
+            val dbRecord = NgoDbRecord(
+                ngoId = cleanNgoId,
+                name = name,
+                description = fallback?.description,
+                email = email,
+                logoUrl = fallback?.logoUrl,
+                donationChannelUrl = fallback?.donationChannelUrl,
+                docTemplateUrl = fallback?.docTemplateUrl,
+                createdAt = Instant.now().toString()
+            )
+            SupabaseClient.client.postgrest.from(DbTables.NGOS).upsert(dbRecord)
+        } catch (e: Exception) {
+            Log.e("KindlyDB", "Error upserting NGO row into ${DbTables.NGOS}: ${e.message}", e)
+        }
+    }
+
     suspend fun fetchNgosMap(): Map<String, NgoRecord> = withContext(Dispatchers.IO) {
         val map = mutableMapOf<String, NgoRecord>()
         for (ngo in fallbackNgos) {
-            if (ngo.ngoId.isNotBlank()) map[ngo.ngoId] = ngo
+            if (ngo.ngoId.isNotBlank()) {
+                map[ngo.ngoId] = ngo
+                try {
+                    val dbRecord = NgoDbRecord(
+                        ngoId = ngo.ngoId,
+                        name = ngo.name,
+                        description = ngo.description,
+                        email = ngo.email,
+                        logoUrl = ngo.logoUrl,
+                        donationChannelUrl = ngo.donationChannelUrl,
+                        docTemplateUrl = ngo.docTemplateUrl,
+                        createdAt = Instant.now().toString()
+                    )
+                    SupabaseClient.client.postgrest.from(DbTables.NGOS).upsert(dbRecord)
+                } catch (e: Exception) {
+                    Log.e("KindlyDB", "Error upserting fallback NGO: ${e.message}", e)
+                }
+            }
         }
         try {
             val remoteNgos = SupabaseClient.client.postgrest.from(DbTables.NGOS).select().decodeList<NgoRecord>()
@@ -216,6 +268,7 @@ object ProposalRepository {
         }
         try {
             KindlyUtils.ensureUserRow(cleanUserId)
+            ensureNgoRow(ngoId)
             val proposalId = UUID.randomUUID().toString()
             val now = Instant.now().toString()
             val cleanDocUrl = if (documentUrl.isNullOrBlank()) null else documentUrl.trim()
