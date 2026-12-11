@@ -10,4 +10,8 @@
         name="social_posters"
         path="social_posters/" />
 
+    <files-path
+        name="campaign_reports"
+        path="reports/" />
+
 </paths>

@@ -1,6 +1,8 @@
 package com.example.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -891,6 +893,49 @@ fun QrCodeScreen(
                             16.sp,
                         color =
                             Color.White
+                    )
+                }
+                Spacer(
+                    modifier = Modifier.height(10.dp)
+                )
+                OutlinedButton(
+                    onClick = {
+                        val pdfFile = vm.generateCampaignReportPdf()
+                        if (pdfFile != null && pdfFile.exists()) {
+                            Toast.makeText(context, "Report generated: ${pdfFile.name}", Toast.LENGTH_LONG).show()
+                            // Share intent
+                            try {
+                                val uri = androidx.core.content.FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    pdfFile
+                                )
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/pdf"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Share Campaign Performance Report"))
+                            } catch (e: Exception) {
+                                Log.e("QrCodeScreen", "Failed to share PDF", e)
+                            }
+                        } else {
+                            Toast.makeText(context, "Failed to generate report PDF", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = KindlyInk
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "📄 GENERATE REPORT",
+                        fontFamily = GoogleSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
                     )
                 }
             }

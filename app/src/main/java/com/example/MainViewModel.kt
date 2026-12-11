@@ -218,6 +218,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     milestone.toString()
                 )
 
+                if (milestone == 100) {
+                    // Auto-generate report PDF when 100% is reached
+                    generateCampaignReportPdf(ngoId, ngoName, currentAmount, goalAmount)
+                }
+
                 // Insert into Supabase milestone_awards table
                 viewModelScope.launch(Dispatchers.IO) {
                     try {
@@ -669,8 +674,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.Main) {
 
                 // Dashboard simulation update
-                fundsRaised += donationAmount
-                donorsReached += 1
+//                fundsRaised += donationAmount
+//                donorsReached += 1
 
                 // Create donation notification
                 val donationMessage =
@@ -870,8 +875,118 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Read FundraisingProgress table from Supabase
     // =======================================================
+    // CAMPAIGN PERFORMANCE REPORT PDF GENERATOR
+    // =======================================================
+    fun generateCampaignReportPdf(
+        ngoId: String = selectedNgo.id,
+        ngoName: String = selectedNgo.name,
+        raisedAmount: Double = qrRaisedAmount,
+        goalAmount: Double = qrGoalAmount
+    ): File? {
+        try {
+            val appCtx = getApplication<Application>()
+            val reportsDir = File(appCtx.filesDir, "reports")
+            if (!reportsDir.exists()) {
+                reportsDir.mkdirs()
+            }
+
+            val timestampStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+            val pdfFile = File(reportsDir, "Campaign_Report_${ngoId}_$timestampStr.pdf")
+
+            val document = android.graphics.pdf.PdfDocument()
+            val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 size
+            val page = document.startPage(pageInfo)
+            val canvas = page.canvas
+
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.BLACK
+                textSize = 14f
+                isAntiAlias = true
+            }
+
+            val titlePaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#0B2545")
+                textSize = 22f
+                isFakeBoldText = true
+                isAntiAlias = true
+            }
+
+            val subtitlePaint = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#134074")
+                textSize = 16f
+                isFakeBoldText = true
+                isAntiAlias = true
+            }
+
+            var y = 50f
+            canvas.drawText("KINDLY - CAMPAIGN PERFORMANCE REPORT", 40f, y, titlePaint)
+            y += 30f
+
+            paint.textSize = 12f
+            paint.color = android.graphics.Color.GRAY
+            canvas.drawText("Generated on: ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))}", 40f, y, paint)
+            y += 40f
+
+            canvas.drawText("NGO Partner: $ngoName", 40f, y, subtitlePaint)
+            y += 30f
+
+            val progressPct = if (goalAmount > 0.0) ((raisedAmount / goalAmount) * 100).coerceIn(0.0, 100.0) else 0.0
+            val split = KindlyUtils.splitFees(raisedAmount)
+
+            canvas.drawText("FUNDRAISING SUMMARY", 40f, y, subtitlePaint)
+            y += 25f
+            paint.color = android.graphics.Color.BLACK
+            canvas.drawText("• Total Raised Amount: RM ${String.format(Locale.US, "%.2f", raisedAmount)}", 60f, y, paint)
+            y += 22f
+            canvas.drawText("• Target Goal: RM ${String.format(Locale.US, "%.2f", goalAmount)}", 60f, y, paint)
+            y += 22f
+            canvas.drawText("• Final Progress Percentage: ${String.format(Locale.US, "%.1f", progressPct)}%", 60f, y, paint)
+            y += 35f
+
+            canvas.drawText("FINANCIAL BREAKDOWN", 40f, y, subtitlePaint)
+            y += 25f
+            canvas.drawText("• NGO Share (95%): RM ${String.format(Locale.US, "%.2f", split.ngoShare)}", 60f, y, paint)
+            y += 22f
+            canvas.drawText("• Platform Commission (5%): RM ${String.format(Locale.US, "%.2f", split.platformFee)}", 60f, y, paint)
+            y += 35f
+
+            canvas.drawText("MILESTONE TIMELINE & BADGES", 40f, y, subtitlePaint)
+            y += 25f
+            val milestones = listOf(25, 50, 75, 100)
+            milestones.forEach { m ->
+                val reached = progressPct >= m
+                val statusText = if (reached) "[ ACHIEVED ]" else "[ PENDING ]"
+                canvas.drawText("• Milestone $m% Badge: $statusText", 60f, y, paint)
+                y += 22f
+            }
+
+            y += 25f
+            canvas.drawText("FUNDRAISING ACTIVITY OVER TIME", 40f, y, subtitlePaint)
+            y += 25f
+            canvas.drawText("• Campaign initialized and active.", 60f, y, paint)
+            y += 22f
+            canvas.drawText("• Verified contributions logged securely via payment gateway.", 60f, y, paint)
+            y += 50f
+
+            paint.color = android.graphics.Color.GRAY
+            paint.textSize = 10f
+            canvas.drawText("Kindly Impact Platform — Partnership for the Goals (SDG 17)", 40f, 800f, paint)
+
+            document.finishPage(page)
+            val fos = java.io.FileOutputStream(pdfFile)
+            document.writeTo(fos)
+            document.close()
+            fos.close()
+
+            Log.d("MainViewModel", "Campaign PDF Report successfully saved to ${pdfFile.absolutePath}")
+            addFeedNotification("PDF Report generated for $ngoName")
+            return pdfFile
+        } catch (e: Exception) {
+            Log.e("MainViewModel", "Failed to generate campaign report PDF", e)
+            return null
+        }
+    }
 // LOAD FUNDRAISING PROGRESS
 // =======================================================
     fun loadFundraisingProgress(
