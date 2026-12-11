@@ -217,6 +217,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 reachedMilestones.add(
                     milestone.toString()
                 )
+
+                // Insert into Supabase milestone_awards table
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        val progressRecords = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                            .select {
+                                filter {
+                                    eq("ngo_id", ngoId)
+                                }
+                            }
+                            .decodeList<FundraisingProgress>()
+
+                        if (progressRecords.isNotEmpty()) {
+                            val progressId = progressRecords.first().progressId
+
+                            @Serializable
+                            data class MilestoneAwardPayload(
+                                @SerialName("award_id") val awardId: String,
+                                @SerialName("progress_id") val progressId: String,
+                                @SerialName("threshold_percent") val thresholdPercent: Int,
+                                @SerialName("awarded_at") val awardedAt: String
+                            )
+
+                            val award = MilestoneAwardPayload(
+                                awardId = UUID.randomUUID().toString(),
+                                progressId = progressId,
+                                thresholdPercent = milestone,
+                                awardedAt = Instant.now().toString()
+                            )
+
+                            SupabaseClient.client.postgrest.from(DbTables.MILESTONE_AWARDS).insert(award)
+                        }
+                    } catch (e: Exception) {
+                        Log.e("MainViewModel", "Failed to insert milestone award $milestone", e)
+                    }
+                }
             }
         }
 
