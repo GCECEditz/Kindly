@@ -298,6 +298,41 @@ fun AskAiScreen(
                 }
             }
 
+            val hasAiMessage = aiChatMessages.any { !it.isUser }
+            if (vm.currentAiContextType == Statuses.Ai.CONTEXT_PROPOSAL && hasAiMessage) {
+                Surface(
+                    color = KindlyTeal.copy(alpha = 0.1f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Advisory suggestion available",
+                            fontFamily = GoogleSans,
+                            fontSize = 11.sp,
+                            color = KindlyInk
+                        )
+                        TextButton(
+                            onClick = { vm.applyAiSuggestion() },
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text(
+                                text = "APPLY TO PROPOSAL (nothing changes until you accept and save)",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = KindlyTeal
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bottom Input Bar
             Surface(
                 tonalElevation = 4.dp,

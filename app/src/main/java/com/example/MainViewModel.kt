@@ -23,9 +23,15 @@ import com.google.api.services.sheets.v4.model.ValueRange
 import com.example.model.ChatMessage
 import com.example.model.GoogleSheetObject
 import com.example.model.UserSheetAssociation
+import com.example.data.AccountRepository
 import com.example.data.AiTranscriptRepository
+import com.example.data.ProfileRepository
+import com.example.data.BudgetRecord
+import com.example.data.DbTables
 import com.example.data.Statuses
 import com.example.data.KindlyUtils
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -283,26 +289,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return false
     }
 
+    // --- Auth State ---
+    var isLoggedIn by mutableStateOf(value = false)
+    var loggedInEmail by mutableStateOf("")
+    var loggedInDisplayName by mutableStateOf("")
+    var authError by mutableStateOf<String?>(null)
+    var isAuthLoading by mutableStateOf(false)
+    var googleCredential by mutableStateOf<GoogleAccountCredential?>(null)
+
+    private fun completeSignIn(email: String, displayName: String) {
+        val cleanEmail = email.trim().lowercase()
+        loggedInEmail = cleanEmail
+        isLoggedIn = true
+        loggedInDisplayName = displayName
+        authError = null
+        isAuthLoading = false
+
+        prefs.edit()
+            .putBoolean(KEY_LOGGED_IN, true)
+            .putString(KEY_EMAIL, cleanEmail)
+            .putString(KEY_DISPLAY_NAME, displayName)
+            .apply()
+
+        KindlyUtils.currentEmail = cleanEmail
+
+        loadFeedItems()
+        loadSocialDrafts()
+
+        navigateTo(Screen.Home)
+    }
+
     fun handleGoogleSignIn(email: String) {
         Log.d("MainViewModel", "Handling Google Sign-In for: $email")
         authError = null
-        if (email.trim().endsWith(".edu.my", ignoreCase = true)) {
-            Log.d("MainViewModel", "Email suffix check passed")
-            loggedInEmail = email.trim()
-            isLoggedIn = true
+        isAuthLoading = true
+        val cleanEmail = email.trim().lowercase()
+        val nameToUse = if (loggedInDisplayName.isNotBlank()) loggedInDisplayName else cleanEmail.substringBefore("@")
+        viewModelScope.launch {
+            AccountRepository.ensureGoogleUserRow(cleanEmail, nameToUse)
+            completeSignIn(cleanEmail, nameToUse)
+        }
+    }
 
-            prefs.edit()
-                .putBoolean(KEY_LOGGED_IN, true)
-                .putString(KEY_EMAIL, email.trim())
-                .putString(KEY_DISPLAY_NAME, loggedInDisplayName)
-                .apply()
+    fun registerAccount(fullName: String, email: String, password: String, role: String) {
+        authError = null
+        isAuthLoading = true
+        viewModelScope.launch {
+            val result = AccountRepository.register(fullName, email, password, role)
+            if (result.success) {
+                AccountRepository.ensureGoogleUserRow(email.trim().lowercase(), fullName.trim())
+                completeSignIn(email.trim().lowercase(), fullName.trim())
+            } else {
+                authError = result.error
+                isAuthLoading = false
+            }
+        }
+    }
 
-            loadFeedItems()
-            loadSocialDrafts()
-
-            navigateTo(Screen.Home)
-        } else {
-            authError = "Access denied. Please sign in with a university Google Workspace account (*.edu.my)."
+    fun signInWithEmail(email: String, password: String) {
+        authError = null
+        isAuthLoading = true
+        viewModelScope.launch {
+            val result = AccountRepository.signIn(email, password)
+            if (result.success) {
+                completeSignIn(email.trim().lowercase(), result.fullName ?: email.trim().lowercase().substringBefore("@"))
+            } else {
+                authError = result.error
+                isAuthLoading = false
+            }
         }
     }
 
@@ -312,8 +366,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         isLoggedIn = false
         loggedInEmail = ""
+        KindlyUtils.currentEmail = ""
         loggedInDisplayName = ""
         authError = null
+        isAuthLoading = false
         googleCredential = null
 
         prefs.edit().clear().apply()
@@ -322,19 +378,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _backStack.add(Screen.SignInUp)
     }
 
-    // --- Auth State ---
-    var isLoggedIn by mutableStateOf(value = false)
-    var loggedInEmail by mutableStateOf("")
-    var loggedInDisplayName by mutableStateOf("")
-    var authError by mutableStateOf<String?>(null)
-    var googleCredential by mutableStateOf<GoogleAccountCredential?>(null)
-
     fun loadLoginState() {
         isLoggedIn = prefs.getBoolean(KEY_LOGGED_IN, false)
-        loggedInEmail = prefs.getString(KEY_EMAIL, "") ?: ""
+        loggedInEmail = (prefs.getString(KEY_EMAIL, "") ?: "").trim().lowercase()
         loggedInDisplayName = prefs.getString(KEY_DISPLAY_NAME, "") ?: ""
 
-        if (isLoggedIn) {
+        if (isLoggedIn && loggedInEmail.isNotBlank()) {
+            KindlyUtils.currentEmail = loggedInEmail
+            viewModelScope.launch {
+                AccountRepository.ensureGoogleUserRow(loggedInEmail, loggedInDisplayName)
+            }
             _backStack.clear()
             _backStack.add(Screen.Home)
         }
@@ -351,6 +404,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             "UF"
         }
+
+    var profileRole by mutableStateOf("")
+    private var profileLoadedFor by mutableStateOf("")
+
+    fun loadProfile() {
+        val userId = KindlyUtils.currentUserUid()
+        if (userId.isBlank() || userId == "anonymous_user") return
+        if (profileLoadedFor == userId) return
+
+        viewModelScope.launch {
+            val profile = ProfileRepository.getProfile(userId)
+            if (profile != null) {
+                profileLoadedFor = userId
+                if (profile.fullName.isNotBlank()) {
+                    loggedInDisplayName = profile.fullName
+                    prefs.edit().putString(KEY_DISPLAY_NAME, profile.fullName).apply()
+                }
+                if (profile.role.isNotBlank()) {
+                    profileRole = profile.role
+                }
+            }
+        }
+    }
+
+    fun saveProfile(newName: String, newRole: String, onDone: (Boolean) -> Unit) {
+        val cleanName = newName.trim()
+        val userId = KindlyUtils.currentUserUid()
+        if (cleanName.isBlank() || userId.isBlank() || userId == "anonymous_user") {
+            onDone(false)
+            return
+        }
+
+        viewModelScope.launch {
+            val success = ProfileRepository.updateProfile(userId, cleanName, newRole)
+            if (success) {
+                loggedInDisplayName = cleanName
+                profileRole = newRole
+                prefs.edit().putString(KEY_DISPLAY_NAME, cleanName).apply()
+                onDone(true)
+            } else {
+                onDone(false)
+            }
+        }
+    }
 
     // --- Core Statistical State ---
     var fundsRaised by mutableStateOf(350.0)
@@ -510,7 +607,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         try {
-            SupabaseClient.client.postgrest.from("DONATIONS").insert(confirmedDonation)
+            KindlyUtils.ensureUserRow(userId)
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).insert(confirmedDonation)
 
             val ref = "QR-" + now.toEpochMilli()
             val amountBd = java.math.BigDecimal.valueOf(donationAmount).setScale(2, java.math.RoundingMode.HALF_UP)
@@ -527,7 +625,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 processedAt = nowStr,
                 createdAt = nowStr
             )
-            SupabaseClient.client.postgrest.from("PAYMENT_TRANSACTIONS").insert(txn)
+            SupabaseClient.client.postgrest.from(DbTables.PAYMENT_TRANSACTIONS).insert(txn)
 
             com.example.data.DonationRepository.recomputeNgoTotals(userId)
             com.example.data.KindlyUtils.logActivity(userId, "DONATION CONFIRMED", "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName", "DONATION")
@@ -687,7 +785,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.IO) {
 
                         SupabaseClient.client
-                            .postgrest["FundraisingProgress"]
+                            .postgrest.from(DbTables.FUNDRAISING_PROGRESS)
                             .select {
 
                                 filter {
@@ -972,19 +1070,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val userId = KindlyUtils.currentUserUid()
             val convId = AiTranscriptRepository.ensureConversation(userId, contextType)
             currentAiConversationId = convId
-            val rawMessages = AiTranscriptRepository.getRecentMessages(convId, limit = 50)
-            val chatMessages = rawMessages.map { msg ->
-                val isUser = msg.sender == Statuses.Ai.SENDER_USER
-                ChatMessage(
-                    id = msg.messageId,
-                    text = msg.messageText,
-                    isUser = isUser,
-                    senderName = if (isUser) (loggedInDisplayName.ifBlank { "Kindly User" }) else "Kindly AI",
-                    initials = if (isUser) userInitials else "AI",
-                    timestamp = formatMessageTimestamp(msg.createdAt)
-                )
+            if (convId != null) {
+                val rawMessages = AiTranscriptRepository.getRecentMessages(convId, limit = 50)
+                val chatMessages = rawMessages.map { msg ->
+                    val isUser = msg.sender == Statuses.Ai.SENDER_USER
+                    ChatMessage(
+                        id = msg.messageId,
+                        text = msg.messageText,
+                        isUser = isUser,
+                        senderName = if (isUser) (loggedInDisplayName.ifBlank { "Kindly User" }) else "Kindly AI",
+                        initials = if (isUser) userInitials else "AI",
+                        timestamp = formatMessageTimestamp(msg.createdAt)
+                    )
+                }
+                _chatMessages.value = chatMessages
             }
-            _chatMessages.value = chatMessages
         }
     }
 
@@ -1058,15 +1158,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    suspend fun deleteBudget(id: String) {
+    suspend fun deleteBudget(id: String) = withContext(Dispatchers.IO) {
         val b = _budgets.value.find { it.id == id }
-        val userEmail = loggedInEmail
-        if (b != null && userEmail.isNotBlank()) {
-            val longId = id.toLongOrNull()
-            if (longId != null) {
-                //remove record from supabase
-                deleteAssociationBySheetId(longId, userEmail)
-                deleteGoogleSheet(longId)
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (b != null && cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
+            try {
+                SupabaseClient.client.postgrest.from(DbTables.BUDGETS).delete {
+                    filter {
+                        eq("budget_id", id)
+                        eq("user_id", cleanEmail)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("KindlyDB", "Error deleting from ${DbTables.BUDGETS}: ${e.message}", e)
             }
             
             _budgets.update { budgets -> budgets - b}
@@ -1076,17 +1180,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun renameBudget(id: String, newName: String, newDetails: String) {
+    suspend fun renameBudget(id: String, newName: String, newDetails: String) = withContext(Dispatchers.IO) {
         val idx = _budgets.value.indexOfFirst { it.id == id }
-        if (idx != -1) {
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (idx != -1 && cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
             val old = _budgets.value[idx]
-
-            val longId = id.toLongOrNull()
-            if (longId != null) {
-                //update supabase record
-                updateGoogleSheet(
-                    GoogleSheetObject(id = longId, name = newName, description = newDetails)
+            val nowStr = Instant.now().toString()
+            try {
+                @Serializable
+                data class BudgetUpdatePayload(
+                    val name: String,
+                    val description: String?,
+                    @SerialName("updated_at") val updatedAt: String
                 )
+                val payload = BudgetUpdatePayload(
+                    name = newName,
+                    description = newDetails.ifBlank { null },
+                    updatedAt = nowStr
+                )
+                SupabaseClient.client.postgrest.from(DbTables.BUDGETS).update(payload) {
+                    filter {
+                        eq("budget_id", id)
+                        eq("user_id", cleanEmail)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("KindlyDB", "Error updating ${DbTables.BUDGETS}: ${e.message}", e)
             }
 
             _budgets.update {it.toMutableList().apply{ this[idx] = old.copy(name = newName.uppercase(), details = newDetails) }}
@@ -1162,14 +1281,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var _isPendingAiFromBudget = false
 
-    fun askAiAboutProposal(ngoName: String, title: String, body: String, templateUrl: String) {
+    fun askAiAboutProposal(mode: String, title: String, body: String, ngoName: String, documentUrl: String) {
         currentAiContextType = Statuses.Ai.CONTEXT_PROPOSAL
         loadAiContext(Statuses.Ai.CONTEXT_PROPOSAL)
-        val promptText = buildString {
-            append("Please help me draft a fundraising proposal for NGO $ngoName. ")
-            append("Current Title: ${title.ifBlank { "(none yet)" }}. ")
-            append("Notes/Body: ${body.ifBlank { "(none yet)" }}. ")
-            append("Template link: $templateUrl")
+        val promptText = when (mode.uppercase()) {
+            "DRAFT" -> "Draft a comprehensive fundraising proposal for NGO $ngoName. Current Title: $title. Notes/Body: $body. Template link: $documentUrl"
+            "REVIEW" -> "Review my draft proposal for $ngoName. Current Title: $title. Current Body: $body. Provide concrete, actionable improvement suggestions."
+            "CRITERIA" -> "Check approval criteria for $ngoName (Description: $ngoName). Current Title: $title. Current Body: $body. Provide a checklist of likely missing items for NGO approval."
+            else -> "Draft a comprehensive fundraising proposal for NGO $ngoName. Current Title: $title. Notes/Body: $body. Template link: $documentUrl"
         }
         onChatTextChange(promptText)
         navigateTo(Screen.AskAi)
@@ -1273,21 +1392,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    var pendingAiSuggestion by mutableStateOf<String?>(null)
+
+    fun applyAiSuggestion() {
+        val lastAiMsg = _chatMessages.value.lastOrNull { !it.isUser }
+        if (lastAiMsg != null) {
+            pendingAiSuggestion = lastAiMsg.text
+            _chatText.value = ""
+            navigateBack()
+        }
+    }
+
     // AI Chat Operations
     fun sendChatMessage() {
         if (_chatText.value.isBlank()) return
         _isPendingAiFromBudget = false
         val promptText = _chatText.value.trim()
-
-        val convId = currentAiConversationId ?: run {
-            val userId = KindlyUtils.currentUserUid()
-            runBlocking { AiTranscriptRepository.ensureConversation(userId, currentAiContextType) }
-        }
-        currentAiConversationId = convId
-
-        viewModelScope.launch {
-            AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_USER, promptText)
-        }
 
         //user's message
         val userMsg = ChatMessage(
@@ -1302,12 +1422,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _chatText.value = ""
         _isAiLoading.value = true
 
-        viewModelScope.launch() {
+        viewModelScope.launch {
+            val userId = KindlyUtils.currentUserUid()
+            val convId = currentAiConversationId ?: AiTranscriptRepository.ensureConversation(userId, currentAiContextType)
+            currentAiConversationId = convId
+
+            if (convId == null) {
+                Log.e("KindlyDB", "ensureConversation returned null for context ${currentAiContextType}; continuing chat in memory.")
+            } else {
+                AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_USER, promptText)
+            }
+
             try {
                 val historyForModel = _chatMessages.value.takeLast(21).dropLast(1)
                 val aiResponse = GeminiService.getResponse(historyForModel, promptText)
 
-                AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_AI, aiResponse)
+                if (convId != null) {
+                    AiTranscriptRepository.appendMessage(convId, Statuses.Ai.SENDER_AI, aiResponse)
+                }
 
                 val aiMsg = ChatMessage(
                     id = "msg_${UUID.randomUUID()}",
@@ -1338,7 +1470,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _isAiLoading.value = false
             }
         }
-
     }
 
     // Social Media CRUD Operations
@@ -1511,119 +1642,137 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Supabase CRUD Operations ---
 
-    // GoogleSheetObject CRUD
+    // GoogleSheetObject / Budget CRUD helpers
     suspend fun insertGoogleSheet(sheet: GoogleSheetObject): GoogleSheetObject? = withContext(Dispatchers.IO) {
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isBlank() || cleanEmail == "anonymous_user") return@withContext null
         try {
-            val response = SupabaseClient.client.postgrest["GoogleSheetObject"].insert(sheet) {
-                select()
-            }
-            response.decodeSingle<GoogleSheetObject>()
+            KindlyUtils.ensureUserRow(cleanEmail, loggedInDisplayName)
+            val budgetId = UUID.randomUUID().toString()
+            val nowStr = Instant.now().toString()
+            val record = BudgetRecord(
+                budgetId = budgetId,
+                userId = cleanEmail,
+                name = sheet.name,
+                description = sheet.description?.ifBlank { null },
+                spreadsheetUrl = sheet.sheetUrl.ifBlank { null },
+                createdAt = nowStr,
+                updatedAt = nowStr
+            )
+            SupabaseClient.client.postgrest.from(DbTables.BUDGETS).insert(record)
+            sheet.copy(id = budgetId.hashCode().toLong().let { if (it < 0) -it else it })
         } catch (e: Exception) {
-            Log.e("MainViewModel", "Supabase insert error", e)
+            Log.e("KindlyDB", "Error inserting into ${DbTables.BUDGETS}: ${e.message}", e)
             null
         }
     }
 
     suspend fun updateGoogleSheet(sheet: GoogleSheetObject): Boolean = withContext(Dispatchers.IO) {
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isBlank() || cleanEmail == "anonymous_user") return@withContext false
         try {
-            SupabaseClient.client.postgrest["GoogleSheetObject"].update(sheet) {
+            @Serializable
+            data class BudgetUpdate(
+                val name: String,
+                val description: String?,
+                @SerialName("spreadsheet_url") val spreadsheetUrl: String?,
+                @SerialName("updated_at") val updatedAt: String
+            )
+            val payload = BudgetUpdate(
+                name = sheet.name,
+                description = sheet.description?.ifBlank { null },
+                spreadsheetUrl = sheet.sheetUrl.ifBlank { null },
+                updatedAt = Instant.now().toString()
+            )
+            SupabaseClient.client.postgrest.from(DbTables.BUDGETS).update(payload) {
                 filter {
-                    eq("id", sheet.id ?: 0L)
+                    eq("user_id", cleanEmail)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e("MainViewModel", "Supabase update error", e)
+            Log.e("KindlyDB", "Error updating ${DbTables.BUDGETS}: ${e.message}", e)
             false
         }
     }
 
     suspend fun deleteGoogleSheet(id: Long): Boolean = withContext(Dispatchers.IO) {
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isBlank() || cleanEmail == "anonymous_user") return@withContext false
         try {
-            SupabaseClient.client.postgrest["GoogleSheetObject"].delete {
+            SupabaseClient.client.postgrest.from(DbTables.BUDGETS).delete {
                 filter {
-                    eq("id", id)
+                    eq("user_id", cleanEmail)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e("MainViewModel", "Supabase delete error", e)
+            Log.e("KindlyDB", "Error deleting from ${DbTables.BUDGETS}: ${e.message}", e)
             false
         }
     }
 
-    // UserSheetAssociation CRUD
-    suspend fun associateUserWithSheet(association: UserSheetAssociation): Boolean = withContext(Dispatchers.IO) {
+    // UserSheetAssociation CRUD (stubbed for compatibility)
+    suspend fun associateUserWithSheet(association: UserSheetAssociation): Boolean = true
+
+    suspend fun deleteAssociationBySheetId(sheetId: Long, userId: String): Boolean = true
+
+    // create a new sheet record and associate it with the current user
+    suspend fun createAndAssociateSheet(name: String, description: String, sheetUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isBlank() || cleanEmail == "anonymous_user") {
+            Log.e("KindlyDB", "createAndAssociateSheet blocked: invalid user_id")
+            return@withContext false
+        }
         try {
-            SupabaseClient.client.postgrest["UserSheetAssociation"].insert(association)
+            KindlyUtils.ensureUserRow(cleanEmail, loggedInDisplayName)
+            val budgetId = UUID.randomUUID().toString()
+            val nowStr = Instant.now().toString()
+            val record = BudgetRecord(
+                budgetId = budgetId,
+                userId = cleanEmail,
+                name = name,
+                description = description.ifBlank { null },
+                spreadsheetUrl = sheetUrl.ifBlank { null },
+                createdAt = nowStr,
+                updatedAt = nowStr
+            )
+            SupabaseClient.client.postgrest.from(DbTables.BUDGETS).insert(record)
             true
         } catch (e: Exception) {
-            Log.e("MainViewModel", "Supabase association error", e)
+            Log.e("KindlyDB", "Error inserting into ${DbTables.BUDGETS}: ${e.message}", e)
             false
         }
     }
 
-    suspend fun deleteAssociationBySheetId(sheetId: Long, userId: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            SupabaseClient.client.postgrest["UserSheetAssociation"].delete {
-                filter {
-                    eq("sheet_id", sheetId)
-                    eq("user_id", userId)
-                }
-            }
-            true
-        } catch (e: Exception) {
-            Log.e("MainViewModel", "Supabase delete association by sheet error", e)
-            false
-        }
-    }
-
-    //create a new sheet record and associate it with the current user
-    suspend fun createAndAssociateSheet(name: String, description: String, sheetUrl: String): Boolean {
-        val userEmail = loggedInEmail
-        if (userEmail.isBlank()) return false
-
-        val newSheet = insertGoogleSheet(
-            GoogleSheetObject(name = name, description = description, sheetUrl = sheetUrl)
-        )
-        val sheetId = newSheet?.id ?: return false
-
-        return associateUserWithSheet(
-            UserSheetAssociation(userId = userEmail, sheetId = sheetId)
-        )
-    }
-
-    //fetches all budget sheets associated with the current user's email
+    // fetches all budget sheets associated with the current user's email
     suspend fun fetchUserBudgetsFromSupabase(): Boolean = withContext(Dispatchers.IO) {
-        val userEmail = loggedInEmail
-        if (userEmail.isBlank()) return@withContext false
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isBlank() || cleanEmail == "anonymous_user") return@withContext false
 
         try {
-            // Fetch associations with the joined sheet data
-            val associations = SupabaseClient.client.postgrest["UserSheetAssociation"]
-                .select(columns = io.github.jan.supabase.postgrest.query.Columns.raw("*, GoogleSheetObject(*)")) {
+            val records = SupabaseClient.client.postgrest.from(DbTables.BUDGETS)
+                .select() {
                     filter {
-                        eq("user_id", userEmail)
+                        eq("user_id", cleanEmail)
                     }
-                }.decodeList<UserSheetAssociation>()
-
-            //create Budget object
-            val fetchedBudgets = associations.mapNotNull { assoc ->
-                assoc.sheet?.let { s ->
-                    Budget(
-                        id = s.id.toString(),
-                        name = s.name,
-                        info = "Created: ${s.createdAt?.substringBefore("T") ?: ""}",
-                        details = s.description ?: "",
-                        sheetLink = s.sheetUrl
-                    )
                 }
+                .decodeList<BudgetRecord>()
+
+            val fetchedBudgets = records.map { b ->
+                Budget(
+                    id = b.budgetId,
+                    name = b.name,
+                    info = "Created: ${b.createdAt?.substringBefore("T") ?: ""}",
+                    details = b.description ?: "",
+                    sheetLink = b.spreadsheetUrl ?: ""
+                )
             }
 
             _budgets.value = fetchedBudgets
             true
         } catch (e: Exception) {
-            Log.e("MainViewModel", "Error fetching user budgets", e)
+            Log.e("KindlyDB", "Error fetching from ${DbTables.BUDGETS}: ${e.message}", e)
             false
         }
     }

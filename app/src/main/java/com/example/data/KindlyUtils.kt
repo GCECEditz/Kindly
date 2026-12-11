@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
@@ -8,7 +9,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
 import java.util.Locale
+import java.util.UUID
 
 data class FeeSplit(
     val platformFee: Double,
@@ -50,10 +53,23 @@ object KindlyUtils {
     }
 
     fun currentUserUid(): String {
-        // Return the Supabase Auth user's UID when a session exists,
-        // otherwise fall back to the app's current identity value (the loggedInEmail field).
-        // one-line swap when the Account module lands — the team already created Google Sign-In OAuth client credentials (package com.example + debug SHA-1) during the UniFunder prototype, so the Account module can link Google Sign-In to Supabase Auth
         return currentEmail.ifBlank { "anonymous_user" }
+    }
+
+    suspend fun ensureUserRow(userEmail: String, displayName: String = "") = withContext(Dispatchers.IO) {
+        val cleanEmail = userEmail.trim().lowercase()
+        if (cleanEmail.isBlank()) return@withContext
+        try {
+            val user = UserRecord(
+                userId = cleanEmail,
+                displayName = displayName.ifBlank { cleanEmail.substringBefore("@") },
+                email = cleanEmail,
+                createdAt = Instant.now().toString()
+            )
+            SupabaseClient.client.postgrest.from(DbTables.USERS).upsert(user)
+        } catch (e: Exception) {
+            Log.e("KindlyDB", "Error upserting user row into ${DbTables.USERS}: ${e.message}", e)
+        }
     }
 
     suspend fun logActivity(
@@ -62,17 +78,23 @@ object KindlyUtils {
         message: String,
         type: String
     ): Boolean = withContext(Dispatchers.IO) {
-        // TODO: signature + event types to be agreed with the Notification module owner
+        val cleanUserId = userId.trim().lowercase()
+        if (cleanUserId.isBlank() || cleanUserId == "anonymous_user") {
+            Log.e("KindlyDB", "logActivity blocked: invalid user_id [$userId]")
+            return@withContext false
+        }
         try {
+            ensureUserRow(cleanUserId)
             val record = NotificationRecord(
-                userId = userId,
-                title = title,
-                message = message,
-                type = type
+                userId = cleanUserId,
+                type = type,
+                eventText = "$title: $message",
+                createdAt = Instant.now().toString()
             )
-            SupabaseClient.client.postgrest.from("NOTIFICATIONS").insert(record)
+            SupabaseClient.client.postgrest.from(DbTables.NOTIFICATIONS).insert(record)
             true
         } catch (e: Exception) {
+            Log.e("KindlyDB", "Error inserting notification into ${DbTables.NOTIFICATIONS}: ${e.message}", e)
             false
         }
     }
@@ -80,11 +102,10 @@ object KindlyUtils {
 
 @Serializable
 data class NotificationRecord(
-    @SerialName("user_id")
-    val userId: String,
-    val title: String,
-    val message: String,
-    val type: String,
-    @SerialName("created_at")
-    val createdAt: String? = null
+    @SerialName("notification_id") val notificationId: String = UUID.randomUUID().toString(),
+    @SerialName("user_id") val userId: String,
+    @SerialName("event_type") val type: String,
+    @SerialName("event_text") val eventText: String,
+    @SerialName("is_read") val isRead: Boolean = false,
+    @SerialName("created_at") val createdAt: String? = null
 )

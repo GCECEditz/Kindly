@@ -30,7 +30,7 @@ data class NgoTotal(
 )
 
 object DonationRepository {
-    private const val TAG = "DonationRepository"
+    private const val TAG = "KindlyDB"
 
     suspend fun insertPendingDonation(
         donorId: String,
@@ -40,7 +40,13 @@ object DonationRepository {
         personalMessage: String?,
         donorDisplayName: String?
     ): String? = withContext(Dispatchers.IO) {
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") {
+            Log.e(TAG, "insertPendingDonation blocked: invalid donor_id [$donorId]")
+            return@withContext null
+        }
         try {
+            KindlyUtils.ensureUserRow(cleanDonorId)
             val donationId = UUID.randomUUID().toString()
             val now = Instant.now()
             val expiresAt = now.plus(7, ChronoUnit.DAYS).toString()
@@ -48,51 +54,54 @@ object DonationRepository {
 
             val cleanMessage = if (personalMessage.isNullOrBlank()) null else personalMessage.trim()
             val cleanDisplayName = if (donorDisplayName.isNullOrBlank()) null else donorDisplayName.trim()
+            val split = KindlyUtils.splitFees(amount)
 
             val pendingDonation = Donation(
                 donationId = donationId,
-                donorId = donorId,
+                donorId = cleanDonorId,
                 ngoId = ngoId,
                 amount = amount,
                 personalMessage = cleanMessage,
                 paymentMethod = paymentMethod,
                 donorDisplayName = cleanDisplayName,
                 status = Statuses.Donation.PENDING,
-                platformFee = null,
-                ngoShare = null,
+                platformFee = split.platformFee,
+                ngoShare = split.ngoShare,
                 expiresAt = expiresAt,
                 createdAt = nowStr,
                 updatedAt = nowStr
             )
 
-            SupabaseClient.client.postgrest.from("DONATIONS").insert(pendingDonation)
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).insert(pendingDonation)
             donationId
         } catch (e: Exception) {
-            Log.e(TAG, "insertPendingDonation error", e)
+            Log.e(TAG, "Error inserting into ${DbTables.DONATIONS}: ${e.message}", e)
             null
         }
     }
 
     suspend fun getMyDonations(donorId: String): List<Donation> = withContext(Dispatchers.IO) {
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext emptyList()
         try {
-            val donations = SupabaseClient.client.postgrest.from("DONATIONS")
+            val donations = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                     }
                 }
                 .decodeList<Donation>()
                 .sortedByDescending { it.createdAt ?: "" }
             donations
         } catch (e: Exception) {
-            Log.e(TAG, "getMyDonations error", e)
+            Log.e(TAG, "Error selecting from ${DbTables.DONATIONS}: ${e.message}", e)
             emptyList()
         }
     }
 
     suspend fun getDonationById(id: String): Donation? = withContext(Dispatchers.IO) {
         try {
-            val donations = SupabaseClient.client.postgrest.from("DONATIONS")
+            val donations = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
                         eq("donation_id", id)
@@ -101,7 +110,7 @@ object DonationRepository {
                 .decodeList<Donation>()
             donations.firstOrNull()
         } catch (e: Exception) {
-            Log.e(TAG, "getDonationById error", e)
+            Log.e(TAG, "Error selecting from ${DbTables.DONATIONS}: ${e.message}", e)
             null
         }
     }
@@ -123,6 +132,7 @@ object DonationRepository {
             val nowStr = Instant.now().toString()
             val cleanMessage = if (personalMessage.isNullOrBlank()) null else personalMessage.trim()
             val cleanDisplayName = if (donorDisplayName.isNullOrBlank()) null else donorDisplayName.trim()
+            val split = KindlyUtils.splitFees(amount)
 
             @Serializable
             data class UpdatePayload(
@@ -130,6 +140,8 @@ object DonationRepository {
                 @SerialName("payment_method") val paymentMethod: String,
                 @SerialName("personal_message") val personalMessage: String?,
                 @SerialName("donor_display_name") val donorDisplayName: String?,
+                @SerialName("platform_fee") val platformFee: Double,
+                @SerialName("ngo_share") val ngoShare: Double,
                 @SerialName("updated_at") val updatedAt: String
             )
 
@@ -138,17 +150,19 @@ object DonationRepository {
                 paymentMethod = paymentMethod,
                 personalMessage = cleanMessage,
                 donorDisplayName = cleanDisplayName,
+                platformFee = split.platformFee,
+                ngoShare = split.ngoShare,
                 updatedAt = nowStr
             )
 
-            SupabaseClient.client.postgrest.from("DONATIONS").update(payload) {
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).update(payload) {
                 filter {
                     eq("donation_id", id)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "updateEditableFields error", e)
+            Log.e(TAG, "Error updating ${DbTables.DONATIONS}: ${e.message}", e)
             false
         }
     }
@@ -164,14 +178,14 @@ object DonationRepository {
             )
 
             val payload = StatusPayload(status = status, updatedAt = nowStr)
-            SupabaseClient.client.postgrest.from("DONATIONS").update(payload) {
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).update(payload) {
                 filter {
                     eq("donation_id", id)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "updateDonationStatus error", e)
+            Log.e(TAG, "Error updating status on ${DbTables.DONATIONS}: ${e.message}", e)
             false
         }
     }
@@ -199,14 +213,14 @@ object DonationRepository {
                 updatedAt = nowStr
             )
 
-            SupabaseClient.client.postgrest.from("DONATIONS").update(payload) {
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).update(payload) {
                 filter {
                     eq("donation_id", id)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "confirmDonation error", e)
+            Log.e(TAG, "Error confirming donation in ${DbTables.DONATIONS}: ${e.message}", e)
             false
         }
     }
@@ -226,65 +240,69 @@ object DonationRepository {
                 return@withContext false
             }
 
-            SupabaseClient.client.postgrest.from("DONATIONS").delete {
+            SupabaseClient.client.postgrest.from(DbTables.DONATIONS).delete {
                 filter {
                     eq("donation_id", id)
                 }
             }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "deleteDonation error", e)
+            Log.e(TAG, "Error deleting from ${DbTables.DONATIONS}: ${e.message}", e)
             false
         }
     }
 
     suspend fun insertPaymentTransaction(txn: PaymentTransaction): Boolean = withContext(Dispatchers.IO) {
         try {
-            SupabaseClient.client.postgrest.from("PAYMENT_TRANSACTIONS").insert(txn)
+            SupabaseClient.client.postgrest.from(DbTables.PAYMENT_TRANSACTIONS).insert(txn)
             true
         } catch (e: Exception) {
-            Log.e(TAG, "insertPaymentTransaction error", e)
+            Log.e(TAG, "Error inserting into ${DbTables.PAYMENT_TRANSACTIONS}: ${e.message}", e)
             false
         }
     }
 
     suspend fun sumConfirmedByDonor(donorId: String): Double = withContext(Dispatchers.IO) {
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext 0.0
         try {
-            val confirmed = SupabaseClient.client.postgrest.from("DONATIONS")
+            val confirmed = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.CONFIRMED)
                     }
                 }
                 .decodeList<Donation>()
             confirmed.sumOf { it.amount }
         } catch (e: Exception) {
-            Log.e(TAG, "sumConfirmedByDonor error", e)
+            Log.e(TAG, "Error selecting from ${DbTables.DONATIONS}: ${e.message}", e)
             0.0
         }
     }
 
     suspend fun countConfirmedByDonor(donorId: String): Int = withContext(Dispatchers.IO) {
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext 0
         try {
-            val confirmed = SupabaseClient.client.postgrest.from("DONATIONS")
+            val confirmed = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.CONFIRMED)
                     }
                 }
                 .decodeList<Donation>()
             confirmed.size
         } catch (e: Exception) {
-            Log.e(TAG, "countConfirmedByDonor error", e)
+            Log.e(TAG, "Error counting from ${DbTables.DONATIONS}: ${e.message}", e)
             0
         }
     }
 
     suspend fun sumConfirmedByNgo(ngoId: String): Double = withContext(Dispatchers.IO) {
         try {
-            val confirmed = SupabaseClient.client.postgrest.from("DONATIONS")
+            val confirmed = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
                         eq("ngo_id", ngoId)
@@ -294,34 +312,33 @@ object DonationRepository {
                 .decodeList<Donation>()
             confirmed.sumOf { it.amount }
         } catch (e: Exception) {
-            Log.e(TAG, "sumConfirmedByNgo error", e)
+            Log.e(TAG, "Error calculating sum by NGO from ${DbTables.DONATIONS}: ${e.message}", e)
             0.0
         }
     }
 
     suspend fun listCampaigns(userId: String): List<DonationCampaignItem> = withContext(Dispatchers.IO) {
+        val cleanUserId = userId.trim().lowercase()
+        if (cleanUserId.isBlank() || cleanUserId == "anonymous_user") return@withContext emptyList()
         try {
-            val proposalsNgos = ProposalRepository.getMyProposals(userId)
+            val proposalsNgos = ProposalRepository.getMyProposals(cleanUserId)
             val ngoMap = proposalsNgos.associateBy({ it.proposal.ngoId }, { it.ngoName })
 
-            // Read existing "FundraisingProgress" table carries a current-user filter
             val progressList = try {
-                SupabaseClient.client.postgrest["FundraisingProgress"]
+                SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
                     .select() {
                         filter {
-                            eq("user_id", userId)
+                            eq("created_by", cleanUserId)
                         }
                     }
                     .decodeList<FundraisingProgress>()
             } catch (e: Exception) {
+                Log.e(TAG, "Error selecting from ${DbTables.FUNDRAISING_PROGRESS}: ${e.message}", e)
                 emptyList()
             }
 
-            val progressByNgo = progressList.associateBy { it.ngo_id }
-
-            // Default list of NGOs if none in DB
+            val progressByNgo = progressList.associateBy { it.ngoId }
             val defaultNgoIds = listOf("mt_miriam", "habitat", "kawan", "st_nicholas", "wcc")
-
             val allNgoIds = (ngoMap.keys + progressByNgo.keys + defaultNgoIds).distinct()
 
             allNgoIds.map { ngoId ->
@@ -334,29 +351,30 @@ object DonationRepository {
                     else -> ngoId
                 }
                 val prog = progressByNgo[ngoId]
-                // TODO: add campaign_title column to FundraisingProgress table in Supabase schema for dedicated campaign title storage
                 DonationCampaignItem(
                     ngoId = ngoId,
                     ngoName = ngoName,
-                    title = ngoName, // Showing NGO name as campaign title per dictionary gap rule
-                    raisedAmount = prog?.raised_amount ?: 0.0,
-                    goalAmount = prog?.goal_amount ?: 500.0,
-                    qrContent = prog?.qr_content ?: "https://kindly.org/donate/$ngoId"
+                    title = ngoName,
+                    raisedAmount = prog?.startingAmount ?: sumConfirmedByNgo(ngoId),
+                    goalAmount = prog?.goalAmount ?: 500.0,
+                    qrContent = prog?.donationChannelUrl ?: "https://kindly.org/donate/$ngoId"
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "listCampaigns error", e)
+            Log.e(TAG, "Error in listCampaigns: ${e.message}", e)
             emptyList()
         }
     }
 
     suspend fun expireStalePending(donorId: String): Int = withContext(Dispatchers.IO) {
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext 0
         try {
             val nowStr = Instant.now().toString()
-            val pendingList = SupabaseClient.client.postgrest.from("DONATIONS")
+            val pendingList = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.PENDING)
                     }
                 }
@@ -374,25 +392,26 @@ object DonationRepository {
             }
             count
         } catch (e: Exception) {
-            Log.e(TAG, "expireStalePending error", e)
+            Log.e(TAG, "Error expiring stale pending in ${DbTables.DONATIONS}: ${e.message}", e)
             0
         }
     }
 
     suspend fun recomputeNgoTotals(donorId: String): List<NgoTotal> = withContext(Dispatchers.IO) {
-        // TODO(schema sync): per-user raised rows were a UniFunder-era design — raise "should the raised total be global per NGO instead" with the QR/Progress module owner (Khor Kian Long) and the database owner (Neoh Wei Ern) at the next sync.
-        // TODO: FUNDRAISING_PROGRESS write is shared with the Progress module owner
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext emptyList()
         try {
-            val confirmedDonations = SupabaseClient.client.postgrest.from("DONATIONS")
+            KindlyUtils.ensureUserRow(cleanDonorId)
+            val confirmedDonations = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.CONFIRMED)
                     }
                 }
                 .decodeList<Donation>()
 
-            val proposalsNgos = ProposalRepository.getMyProposals(donorId)
+            val proposalsNgos = ProposalRepository.getMyProposals(cleanDonorId)
             val ngoNameMap = proposalsNgos.associateBy({ it.proposal.ngoId }, { it.ngoName }).toMutableMap()
 
             val defaultNgos = mapOf(
@@ -414,41 +433,45 @@ object DonationRepository {
                 val ngoName = ngoNameMap[ngoId] ?: ngoId
                 val split = KindlyUtils.splitFees(confirmedSum)
 
-                // Idempotent UPDATE on user's own FundraisingProgress row for that NGO
                 try {
                     @Serializable
                     data class UpdateProgress(
-                        @SerialName("raised_amount") val raisedAmount: Double
+                        @SerialName("starting_amount") val startingAmount: Double,
+                        @SerialName("updated_at") val updatedAt: String
                     )
 
-                    val existingProgress = SupabaseClient.client.postgrest["FundraisingProgress"]
+                    val existingProgress = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
                         .select() {
                             filter {
-                                eq("user_id", donorId)
+                                eq("created_by", cleanDonorId)
                                 eq("ngo_id", ngoId)
                             }
                         }
                         .decodeList<FundraisingProgress>()
 
+                    val nowStr = Instant.now().toString()
                     if (existingProgress.isNotEmpty()) {
-                        SupabaseClient.client.postgrest["FundraisingProgress"].update(UpdateProgress(confirmedSum)) {
+                        SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).update(UpdateProgress(confirmedSum, nowStr)) {
                             filter {
-                                eq("user_id", donorId)
+                                eq("created_by", cleanDonorId)
                                 eq("ngo_id", ngoId)
                             }
                         }
                     } else {
                         val newProgress = FundraisingProgress(
-                            user_id = donorId,
-                            ngo_id = ngoId,
-                            raised_amount = confirmedSum,
-                            goal_amount = 500.0,
-                            qr_content = "https://kindly.org/donate/$ngoId"
+                            progressId = UUID.randomUUID().toString(),
+                            ngoId = ngoId,
+                            createdBy = cleanDonorId,
+                            startingAmount = confirmedSum,
+                            goalAmount = 500.0,
+                            donationChannelUrl = "https://kindly.org/donate/$ngoId",
+                            createdAt = nowStr,
+                            updatedAt = nowStr
                         )
-                        SupabaseClient.client.postgrest["FundraisingProgress"].insert(newProgress)
+                        SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).insert(newProgress)
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error updating FundraisingProgress for NGO $ngoId", e)
+                    Log.e(TAG, "Error updating ${DbTables.FUNDRAISING_PROGRESS} for NGO $ngoId: ${e.message}", e)
                 }
 
                 result.add(
@@ -464,25 +487,26 @@ object DonationRepository {
 
             result
         } catch (e: Exception) {
-            Log.e(TAG, "recomputeNgoTotals error", e)
+            Log.e(TAG, "Error in recomputeNgoTotals: ${e.message}", e)
             emptyList()
         }
     }
 
     suspend fun countDistinctConfirmedNgos(donorId: String): Int = withContext(Dispatchers.IO) {
-        // NGO'S SUPPORTED: distinct ngo_id values across user's confirmed donations
+        val cleanDonorId = donorId.trim().lowercase()
+        if (cleanDonorId.isBlank() || cleanDonorId == "anonymous_user") return@withContext 0
         try {
-            val confirmed = SupabaseClient.client.postgrest.from("DONATIONS")
+            val confirmed = SupabaseClient.client.postgrest.from(DbTables.DONATIONS)
                 .select() {
                     filter {
-                        eq("donor_id", donorId)
+                        eq("donor_id", cleanDonorId)
                         eq("status", Statuses.Donation.CONFIRMED)
                     }
                 }
                 .decodeList<Donation>()
             confirmed.map { it.ngoId }.distinct().size
         } catch (e: Exception) {
-            Log.e(TAG, "countDistinctConfirmedNgos error", e)
+            Log.e(TAG, "Error counting distinct NGOs from ${DbTables.DONATIONS}: ${e.message}", e)
             0
         }
     }

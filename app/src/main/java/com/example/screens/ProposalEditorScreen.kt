@@ -21,9 +21,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import com.example.GeminiService
 import com.example.MainViewModel
 import com.example.data.KindlyUtils
+import com.example.data.NgoRecord
 import com.example.data.ProposalRepository
 import com.example.data.Statuses
 import com.example.ui.theme.*
@@ -41,7 +41,8 @@ fun ProposalEditorScreen(
     val initialNgoId = vm.selectedNgoId
 
     var isLoading by remember { mutableStateOf(true) }
-    var ngoId by remember { mutableStateOf(initialNgoId ?: vm.ngos.first().id) }
+    var availableNgos by remember { mutableStateOf<List<NgoRecord>>(emptyList()) }
+    var ngoId by remember { mutableStateOf(initialNgoId ?: "") }
     var ngoName by remember { mutableStateOf("") }
     var ngoTemplateUrl by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
@@ -49,32 +50,17 @@ fun ProposalEditorScreen(
     var documentUrl by remember { mutableStateOf("") }
     var dropdownExpanded by remember { mutableStateOf(false) }
 
-    var aiAssistText by remember { mutableStateOf<String?>(null) }
-    var isAiAssistLoading by remember { mutableStateOf(false) }
+    var suggestionCardText by remember { mutableStateOf<String?>(null) }
     var isEditingSuggestion by remember { mutableStateOf(false) }
     var editableSuggestionText by remember { mutableStateOf("") }
-    var aiSuggestionReaction by remember { mutableStateOf<String?>(null) }
 
-    fun runAiAssist(prompt: String) {
-        if (isAiAssistLoading) return
-        isAiAssistLoading = true
-        aiAssistText = null
-        isEditingSuggestion = false
-        aiSuggestionReaction = null
-        scope.launch {
-            try {
-                val response = GeminiService.getResponse(emptyList(), prompt)
-                aiAssistText = response
-                editableSuggestionText = response
-                if (response.startsWith("AI is unavailable right now")) {
-                    Toast.makeText(context, "AI is offline — showing a saved suggestion instead", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                aiAssistText = "AI is unavailable right now — showing a general suggestion instead."
-                editableSuggestionText = aiAssistText ?: ""
-            } finally {
-                isAiAssistLoading = false
-            }
+    LaunchedEffect(vm.pendingAiSuggestion) {
+        val suggestion = vm.pendingAiSuggestion
+        if (suggestion != null) {
+            suggestionCardText = suggestion
+            editableSuggestionText = suggestion
+            isEditingSuggestion = false
+            vm.pendingAiSuggestion = null
         }
     }
 
@@ -82,6 +68,26 @@ fun ProposalEditorScreen(
 
     LaunchedEffect(editingId, initialNgoId) {
         isLoading = true
+        val ngosList = try {
+            ProposalRepository.listNgos()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        availableNgos = if (ngosList.isNotEmpty()) {
+            ngosList
+        } else {
+            vm.ngos.map { ngo ->
+                NgoRecord(
+                    ngoId = ngo.id,
+                    name = ngo.name,
+                    email = ngo.email,
+                    docTemplateUrl = ngo.docTemplateUrl,
+                    description = ngo.description,
+                    initials = ngo.initials
+                )
+            }
+        }
+
         if (editingId != null) {
             val proposalWithNgo = ProposalRepository.getProposalById(editingId)
             if (proposalWithNgo != null) {
@@ -93,22 +99,15 @@ fun ProposalEditorScreen(
                 documentUrl = proposalWithNgo.proposal.documentUrl ?: ""
             }
         } else {
-            val targetNgoId = initialNgoId ?: vm.ngos.first().id
+            val targetNgoId = initialNgoId ?: availableNgos.firstOrNull()?.ngoId ?: ""
             ngoId = targetNgoId
-            val ngoWithBlank = ProposalRepository.getNgoById(targetNgoId)
-            if (ngoWithBlank != null) {
-                ngoName = ngoWithBlank.ngoName
-                ngoTemplateUrl = ngoWithBlank.ngoTemplateUrl
-                title = "$ngoName — Partnership Proposal"
-                body = "Kindly will run a donation campaign for $ngoName. Donors pay in RM and the NGO receives 95% of every confirmed donation."
-                documentUrl = ngoWithBlank.ngoTemplateUrl
-            } else {
-                val foundNgo = vm.ngos.find { it.id == targetNgoId } ?: vm.ngos.first()
+            val foundNgo = availableNgos.find { it.ngoId == targetNgoId } ?: availableNgos.firstOrNull()
+            if (foundNgo != null) {
                 ngoName = foundNgo.name
-                ngoTemplateUrl = foundNgo.docTemplateUrl
+                ngoTemplateUrl = foundNgo.docTemplateUrl ?: ""
                 title = "$ngoName — Partnership Proposal"
                 body = "Kindly will run a donation campaign for $ngoName. Donors pay in RM and the NGO receives 95% of every confirmed donation."
-                documentUrl = foundNgo.docTemplateUrl
+                documentUrl = foundNgo.docTemplateUrl ?: ""
             }
         }
         isLoading = false
@@ -203,17 +202,17 @@ fun ProposalEditorScreen(
                             onDismissRequest = { dropdownExpanded = false },
                             modifier = Modifier.background(Color.White)
                         ) {
-                            vm.ngos.forEach { item ->
+                            availableNgos.forEach { item ->
                                 DropdownMenuItem(
                                     text = { Text(item.name, fontFamily = GoogleSans, color = KindlyInk) },
                                     onClick = {
                                         dropdownExpanded = false
-                                        ngoId = item.id
+                                        ngoId = item.ngoId
                                         ngoName = item.name
-                                        ngoTemplateUrl = item.docTemplateUrl
+                                        ngoTemplateUrl = item.docTemplateUrl ?: ""
                                         title = "$ngoName — Partnership Proposal"
                                         body = "Kindly will run a donation campaign for $ngoName. Donors pay in RM and the NGO receives 95% of every confirmed donation."
-                                        documentUrl = item.docTemplateUrl
+                                        documentUrl = item.docTemplateUrl ?: ""
                                     }
                                 )
                             }
@@ -264,8 +263,9 @@ fun ProposalEditorScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            vm.askAiAboutProposal(ngoName, title, body, ngoTemplateUrl)
+                            vm.askAiAboutProposal("DRAFT", title, body, ngoName, documentUrl)
                         },
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
@@ -276,9 +276,9 @@ fun ProposalEditorScreen(
 
                     OutlinedButton(
                         onClick = {
-                            runAiAssist("Draft a comprehensive fundraising proposal for NGO $ngoName. Current Title: $title. Notes/Body: $body. Template link: $ngoTemplateUrl")
+                            vm.askAiAboutProposal("DRAFT", title, body, ngoName, documentUrl)
                         },
-                        enabled = !isAiAssistLoading,
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
@@ -289,9 +289,9 @@ fun ProposalEditorScreen(
 
                     OutlinedButton(
                         onClick = {
-                            runAiAssist("Review my draft proposal for $ngoName. Current Title: $title. Current Body: $body. Provide concrete, actionable improvement suggestions.")
+                            vm.askAiAboutProposal("REVIEW", title, body, ngoName, documentUrl)
                         },
-                        enabled = !isAiAssistLoading,
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
@@ -302,11 +302,9 @@ fun ProposalEditorScreen(
 
                     OutlinedButton(
                         onClick = {
-                            // TODO: add criteria column to NGOS table in Supabase schema for dedicated criteria storage
-                            val ngoDesc = vm.ngos.find { it.id == ngoId }?.description ?: ngoName
-                            runAiAssist("Check approval criteria for $ngoName (Description: $ngoDesc). Current Title: $title. Current Body: $body. Provide a checklist of likely missing items for NGO approval.")
+                            vm.askAiAboutProposal("CRITERIA", title, body, ngoName, documentUrl)
                         },
-                        enabled = !isAiAssistLoading,
+                        enabled = !isLoading,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
@@ -318,8 +316,8 @@ fun ProposalEditorScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // AI Assist Card
-                if (isAiAssistLoading || aiAssistText != null) {
+                // AI Suggestion Card
+                if (suggestionCardText != null) {
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -336,126 +334,74 @@ fun ProposalEditorScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            if (isAiAssistLoading) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    CircularProgressIndicator(color = KindlyTeal, modifier = Modifier.size(24.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Generating suggestion...", fontFamily = GoogleSans, fontSize = 13.sp, color = KindlySage)
-                                }
+                            if (isEditingSuggestion) {
+                                OutlinedTextField(
+                                    value = editableSuggestionText,
+                                    onValueChange = { editableSuggestionText = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
                             } else {
-                                if (isEditingSuggestion) {
-                                    OutlinedTextField(
-                                        value = editableSuggestionText,
-                                        onValueChange = { editableSuggestionText = it },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(150.dp),
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = aiAssistText ?: "",
-                                        fontFamily = GoogleSans,
-                                        fontSize = 13.sp,
-                                        color = KindlyInk
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                if (aiSuggestionReaction == null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TextButton(
-                                            onClick = { aiSuggestionReaction = "HELPFUL" },
-                                            contentPadding = PaddingValues(0.dp)
-                                        ) {
-                                            Text(
-                                                text = "HELPFUL",
-                                                fontFamily = GoogleSans,
-                                                fontSize = 11.sp,
-                                                color = KindlyTeal
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { aiSuggestionReaction = "NOT HELPFUL" },
-                                            contentPadding = PaddingValues(0.dp)
-                                        ) {
-                                            Text(
-                                                text = "NOT HELPFUL",
-                                                fontFamily = GoogleSans,
-                                                fontSize = 11.sp,
-                                                color = KindlyCoral
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Text(
-                                        text = "Thanks for your feedback",
-                                        fontFamily = GoogleSans,
-                                        fontSize = 10.sp,
-                                        color = KindlySage
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { isEditingSuggestion = !isEditingSuggestion },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, KindlyMist)
-                                    ) {
-                                        Text(if (isEditingSuggestion) "DONE EDITING" else "EDIT", fontFamily = GoogleSans, fontSize = 11.sp, color = KindlyInk)
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            body = editableSuggestionText
-                                            aiAssistText = null
-                                            isEditingSuggestion = false
-                                            Toast.makeText(context, "Suggestion adopted into body notes", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text("ADOPT", fontFamily = GoogleSans, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            aiAssistText = null
-                                            isEditingSuggestion = false
-                                            Toast.makeText(context, "Suggestion discarded", Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, KindlyMist)
-                                    ) {
-                                        Text("DISCARD", fontFamily = GoogleSans, fontSize = 11.sp, color = KindlyCoral)
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "AI suggestions are advisory — adopt, edit, then save manually.",
+                                    text = suggestionCardText ?: "",
                                     fontFamily = GoogleSans,
-                                    fontSize = 10.sp,
-                                    color = KindlySage
+                                    fontSize = 13.sp,
+                                    color = KindlyInk
                                 )
                             }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { isEditingSuggestion = !isEditingSuggestion },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, KindlyMist)
+                                ) {
+                                    Text(if (isEditingSuggestion) "DONE EDITING" else "EDIT", fontFamily = GoogleSans, fontSize = 11.sp, color = KindlyInk)
+                                }
+
+                                Button(
+                                    onClick = {
+                                        body = editableSuggestionText
+                                        suggestionCardText = null
+                                        isEditingSuggestion = false
+                                        Toast.makeText(context, "Suggestion adopted into body notes", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("APPLY", fontFamily = GoogleSans, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        suggestionCardText = null
+                                        isEditingSuggestion = false
+                                        Toast.makeText(context, "Suggestion discarded", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, KindlyMist)
+                                ) {
+                                    Text("DISCARD", fontFamily = GoogleSans, fontSize = 11.sp, color = KindlyCoral)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "AI suggestions are advisory — adopt, edit, then save manually.",
+                                fontFamily = GoogleSans,
+                                fontSize = 10.sp,
+                                color = KindlySage
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(16.dp))

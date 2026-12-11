@@ -1,7 +1,5 @@
-// TODO(account backend): update D3 and refresh ProfileScreen.
 package com.example.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
@@ -30,9 +28,10 @@ fun EditProfileScreen(
     vm: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var name by remember { mutableStateOf(vm.loggedInDisplayName) }
-    var role by remember { mutableStateOf("DONOR") }
+    var role by remember { mutableStateOf(if (vm.profileRole in listOf("DONOR", "FUNDRAISER")) vm.profileRole else "DONOR") }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -40,7 +39,7 @@ fun EditProfileScreen(
             .background(Color.White)
             .verticalScroll(rememberScrollState())
     ) {
-        // 1. Header — R1, title "EDIT PROFILE"
+        // 1. Header — title "EDIT PROFILE"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -86,7 +85,7 @@ fun EditProfileScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 3. Section label "ACCOUNT ROLE" (R7 but 14.sp) + chips (padding horizontal 20.dp)
+        // 3. Section label "ACCOUNT ROLE" + chips (padding horizontal 20.dp)
         Text(
             text = "ACCOUNT ROLE",
             fontFamily = GoogleSans,
@@ -130,13 +129,36 @@ fun EditProfileScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        errorMessage?.let { error ->
+            Text(
+                text = error,
+                color = Color.Red,
+                fontFamily = GoogleSans,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
         // 4. SAVE CHANGES Button
         Button(
             onClick = {
-                Toast.makeText(context, "Profile update is UI-only — Supabase D3 wiring comes later", Toast.LENGTH_SHORT).show()
-                vm.navigateBack()
+                if (name.isBlank() || isSaving) return@Button
+                isSaving = true
+                errorMessage = null
+                vm.saveProfile(name, role) { success ->
+                    isSaving = false
+                    if (success) {
+                        vm.navigateBack()
+                    } else {
+                        errorMessage = "Could not save your profile — please try again."
+                    }
+                }
             },
-            enabled = name.isNotBlank(),
+            enabled = name.isNotBlank() && !isSaving,
             colors = ButtonDefaults.buttonColors(
                 containerColor = KindlyTeal,
                 disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
@@ -147,13 +169,23 @@ fun EditProfileScreen(
                 .height(52.dp),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text(
-                text = "SAVE CHANGES",
-                fontFamily = GoogleSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                color = Color.White
-            )
+            if (isSaving) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text(
+                    text = "SAVE CHANGES",
+                    fontFamily = GoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = Color.White
+                )
+            }
         }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }

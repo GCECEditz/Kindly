@@ -9,14 +9,20 @@ import java.time.Instant
 import java.util.UUID
 
 object AiTranscriptRepository {
-    private const val TAG = "AiTranscriptRepository"
+    private const val TAG = "KindlyDB"
 
-    suspend fun ensureConversation(userId: String, contextType: String): String = withContext(Dispatchers.IO) {
+    suspend fun ensureConversation(userId: String, contextType: String): String? = withContext(Dispatchers.IO) {
+        val cleanUserId = userId.trim().lowercase()
+        if (cleanUserId.isBlank() || cleanUserId == "anonymous_user") {
+            Log.e(TAG, "ensureConversation blocked: invalid user_id [$userId]")
+            return@withContext null
+        }
         try {
-            val existing = SupabaseClient.client.postgrest.from("AI_CONVERSATIONS")
+            KindlyUtils.ensureUserRow(cleanUserId)
+            val existing = SupabaseClient.client.postgrest.from(DbTables.AI_CONVERSATIONS)
                 .select() {
                     filter {
-                        eq("user_id", userId)
+                        eq("user_id", cleanUserId)
                         eq("context_type", contextType)
                     }
                 }
@@ -31,19 +37,20 @@ object AiTranscriptRepository {
             val now = Instant.now().toString()
             val newConversation = AiConversation(
                 conversationId = newId,
-                userId = userId,
+                userId = cleanUserId,
                 contextType = contextType,
                 createdAt = now
             )
-            SupabaseClient.client.postgrest.from("AI_CONVERSATIONS").insert(newConversation)
+            SupabaseClient.client.postgrest.from(DbTables.AI_CONVERSATIONS).insert(newConversation)
             newId
         } catch (e: Exception) {
-            Log.e(TAG, "ensureConversation error", e)
-            UUID.randomUUID().toString()
+            Log.e(TAG, "Error in ensureConversation on ${DbTables.AI_CONVERSATIONS}: ${e.message}", e)
+            null
         }
     }
 
     suspend fun appendMessage(conversationId: String, sender: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank()) return@withContext false
         try {
             val messageId = UUID.randomUUID().toString()
             val now = Instant.now().toString()
@@ -54,17 +61,18 @@ object AiTranscriptRepository {
                 messageText = text.trim(),
                 createdAt = now
             )
-            SupabaseClient.client.postgrest.from("AI_MESSAGES").insert(message)
+            SupabaseClient.client.postgrest.from(DbTables.AI_MESSAGES).insert(message)
             true
         } catch (e: Exception) {
-            Log.e(TAG, "appendMessage error", e)
+            Log.e(TAG, "Error inserting into ${DbTables.AI_MESSAGES}: ${e.message}", e)
             false
         }
     }
 
     suspend fun getRecentMessages(conversationId: String, limit: Int = 50): List<AiMessage> = withContext(Dispatchers.IO) {
+        if (conversationId.isBlank()) return@withContext emptyList()
         try {
-            val messages = SupabaseClient.client.postgrest.from("AI_MESSAGES")
+            val messages = SupabaseClient.client.postgrest.from(DbTables.AI_MESSAGES)
                 .select() {
                     filter {
                         eq("conversation_id", conversationId)
@@ -79,7 +87,7 @@ object AiTranscriptRepository {
                 messages
             }
         } catch (e: Exception) {
-            Log.e(TAG, "getRecentMessages error", e)
+            Log.e(TAG, "Error selecting from ${DbTables.AI_MESSAGES}: ${e.message}", e)
             emptyList()
         }
     }

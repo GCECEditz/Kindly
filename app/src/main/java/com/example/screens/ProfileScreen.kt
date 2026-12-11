@@ -80,6 +80,7 @@ fun ProfileScreen(
     }
 
     LaunchedEffect(Unit) {
+        vm.loadProfile()
         scope.launch {
             val userId = KindlyUtils.currentUserUid()
             DonationRepository.expireStalePending(userId)
@@ -226,12 +227,14 @@ fun ProfileScreen(
                 fontSize = 22.sp,
                 color = KindlyInk
             )
-            Text(
-                text = vm.loggedInEmail.ifEmpty { "gcecgeography@gmail.com" },
-                fontFamily = GoogleSans,
-                fontSize = 13.sp,
-                color = KindlyMist
-            )
+            if (vm.loggedInEmail.isNotBlank()) {
+                Text(
+                    text = vm.loggedInEmail,
+                    fontFamily = GoogleSans,
+                    fontSize = 13.sp,
+                    color = KindlyMist
+                )
+            }
             if (vm.isLoggedIn) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Box(
@@ -262,21 +265,21 @@ fun ProfileScreen(
         ) {
             item {
                 StatCard(
-                    title = "TOTAL FUNDS DONATED",
+                    title = "TOTAL FUNDS RAISED",
                     value = KindlyUtils.formatRm(totalFundsDonated),
                     icon = Icons.Filled.AttachMoney
                 )
             }
             item {
                 StatCard(
-                    title = "DONATIONS MADE",
+                    title = "DONORS REACHED",
                     value = donationsMadeCount.toString(),
                     icon = Icons.Filled.History
                 )
             }
             item {
                 StatCard(
-                    title = "NGO'S SUPPORTED",
+                    title = "NGOS PARTNERED",
                     value = ngosSupportedCount.toString(),
                     icon = Icons.Filled.Handshake
                 )

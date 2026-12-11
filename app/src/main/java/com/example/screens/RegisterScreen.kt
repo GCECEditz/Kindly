@@ -1,7 +1,5 @@
-// TODO(account backend): create user in Supabase D3 with chosen role.
 package com.example.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -27,7 +24,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
-import com.example.Screen
 import com.example.ui.theme.*
 
 @Composable
@@ -35,7 +31,6 @@ fun RegisterScreen(
     vm: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -49,7 +44,7 @@ fun RegisterScreen(
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Header — STYLE RULES R1, title "CREATE ACCOUNT"
+        // 1. Header — title "CREATE ACCOUNT"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -185,10 +180,9 @@ fun RegisterScreen(
         // 6. REGISTER Button
         Button(
             onClick = {
-                Toast.makeText(context, "Registration is UI-only — Supabase D3 wiring comes later", Toast.LENGTH_SHORT).show()
-                vm.navigateTo(Screen.Home)
+                vm.registerAccount(fullName, email, password, role)
             },
-            enabled = fullName.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
+            enabled = !vm.isAuthLoading && fullName.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
             colors = ButtonDefaults.buttonColors(
                 containerColor = KindlyTeal,
                 disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
@@ -198,12 +192,33 @@ fun RegisterScreen(
                 .height(52.dp),
             shape = RoundedCornerShape(8.dp)
         ) {
+            if (vm.isAuthLoading) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text(
+                    text = "REGISTER",
+                    fontFamily = GoogleSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = Color.White
+                )
+            }
+        }
+
+        vm.authError?.let { error ->
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "REGISTER",
+                text = error,
+                color = Color.Red,
+                fontSize = 12.sp,
                 fontFamily = GoogleSans,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                color = Color.White
+                maxLines = 3,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
