@@ -721,6 +721,33 @@ fun QrCodeScreen(
                 )
                 Spacer(
                     modifier =
+                        Modifier.height(6.dp)
+                )
+
+                // ==================================================
+                // PERSONAL CONTRIBUTION
+                // ==================================================
+
+                Text(
+                    text =
+                        "Your Contribution: RM ${
+                            String.format(
+                                Locale.US,
+                                "%.2f",
+                                vm.qrMyDonation
+                            )
+                        }",
+                    fontFamily =
+                        GoogleSans,
+                    fontWeight =
+                        FontWeight.SemiBold,
+                    fontSize =
+                        14.sp,
+                    color =
+                        KindlyTeal
+                )
+                Spacer(
+                    modifier =
                         Modifier.height(10.dp)
                 )
 

@@ -1156,6 +1156,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         addFeedNotification(
             "NEW BUDGET CREATED: ${name.uppercase()}"
         )
+        val cleanEmail = KindlyUtils.currentUserUid()
+        if (cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
+            viewModelScope.launch {
+                KindlyUtils.logActivity(cleanEmail, "BUDGET_CREATED", name.uppercase(), "BUDGET")
+            }
+        }
     }
 
     suspend fun deleteBudget(id: String) = withContext(Dispatchers.IO) {
@@ -1177,6 +1183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             addFeedNotification(
                 "DELETED BUDGET: ${b.name}"
             )
+            KindlyUtils.logActivity(cleanEmail, "BUDGET_DELETED", b.name, "BUDGET")
         }
     }
 
@@ -1212,6 +1219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             addFeedNotification(
                 "RENAMED BUDGET: ${old.name} TO ${newName.uppercase()}"
             )
+            KindlyUtils.logActivity(cleanEmail, "BUDGET_RENAMED", "${old.name} TO ${newName.uppercase()}", "BUDGET")
         }
     }
 
