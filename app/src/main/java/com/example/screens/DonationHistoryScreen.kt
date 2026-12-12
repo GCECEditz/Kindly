@@ -5,9 +5,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -99,7 +101,7 @@ fun DonationHistoryScreen(
         loadData()
     }
 
-    val filters = listOf("ALL", "CONFIRMED", "PENDING", "RETRACTED", "FAILED", "EXPIRED")
+    val filters = listOf("ALL", "CONFIRMED", "PENDING", "RETRACTED", "FAILED", "EXPIRED", "REFUNDED", "VOIDED")
 
     val filteredList = remember(filter, donations) {
         if (filter == "ALL") donations
@@ -188,6 +190,7 @@ fun DonationHistoryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -585,6 +588,20 @@ fun RealDonationHistoryCard(
                                     onDismissRequest = { showMenu = false }
                                 ) {
                                     if (statusUpper == Statuses.Donation.PENDING.uppercase()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Complete payment", color = KindlyInk) },
+                                            onClick = {
+                                                showMenu = false
+                                                scope.launch {
+                                                    val paid = vm.payPendingDonation(donation.donationId, item.ngoName, item.campaignTitle)
+                                                    if (paid) {
+                                                        vm.navigateTo(Screen.PaymentResult)
+                                                    } else {
+                                                        Toast.makeText(context, "Only pending donations can be paid.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                        )
                                         DropdownMenuItem(
                                             text = { Text("Edit donation", color = KindlyInk) },
                                             onClick = {

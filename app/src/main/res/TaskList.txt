@@ -13,6 +13,7 @@
 [x] Wire end-to-end Donation flow: DonationRepository (DONATIONS & PAYMENT_TRANSACTIONS), PaymentGatewayService (SandboxPaymentGateway with RM 13.13 failure trigger), DonateScreen validation & payment method selection, and PaymentResultScreen real receipt wiring
 [x] Wire real donation history and per-NGO report surfaces (DonationHistoryScreen, DonationScreen, ProfileScreen, QrCodeScreen) with 7-day lazy expiry, real stat cards, status filters, stored fee split displays, single-code-path QR simulation, and debug refund/void hooks
 [x] Complete donation lifecycle & cleanup: edit pending donation (flow D4), retract pending donation (flow D5), remove finished entry (flow D6), pending drafts section in Profile, real profile donor aggregates, and deletion of DonationMockData.kt
+[x] Implement donation drafts (save as draft, pay later) and REFUNDED/VOIDED history filters (FR 2.1.2)
 TODO: allow user to switch between light and dark mode
 TODO: add criteria column to NGOS table in Supabase schema for dedicated criteria storage
 TODO: handle AI messages when there is no Internet (maybe not?)

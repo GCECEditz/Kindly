@@ -605,182 +605,251 @@ fun DonateScreen(
 
             val isFormValid = isAmountValid && paymentMethod.isNotBlank() && selectedCampaign != null && !isProcessing
 
-            Button(
-                onClick = {
-                    val currentCampaign = selectedCampaign ?: return@Button
-                    if (!isFormValid) return@Button
-                    isProcessing = true
+            if (isEditMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            val currentCampaign = selectedCampaign ?: return@Button
+                            if (!isFormValid) return@Button
+                            isProcessing = true
 
-                    scope.launch {
-                        if (isEditMode && editingId != null) {
-                            // Edit mode: re-check status first
-                            val current = DonationRepository.getDonationById(editingId)
-                            if (current == null || current.status != Statuses.Donation.PENDING) {
-                                Toast.makeText(context, "Only pending donations can be edited.", Toast.LENGTH_SHORT).show()
-                                vm.editingDonationId = null
-                                isProcessing = false
-                                vm.navigateBack()
-                                return@launch
-                            }
+                            scope.launch {
+                                if (editingId != null) {
+                                    // Edit mode: re-check status first
+                                    val current = DonationRepository.getDonationById(editingId)
+                                    if (current == null || current.status != Statuses.Donation.PENDING) {
+                                        Toast.makeText(context, "Only pending donations can be edited.", Toast.LENGTH_SHORT).show()
+                                        vm.editingDonationId = null
+                                        isProcessing = false
+                                        vm.navigateBack()
+                                        return@launch
+                                    }
 
-                            val success = DonationRepository.updateEditableFields(
-                                id = editingId,
-                                amount = amount,
-                                paymentMethod = paymentMethod,
-                                personalMessage = message,
-                                donorDisplayName = donorName
-                            )
-
-                            if (success) {
-                                Toast.makeText(context, "Donation updated", Toast.LENGTH_SHORT).show()
-                                vm.addFeedNotification("DONATION UPDATED: ${KindlyUtils.formatRm(amount)} — ${currentCampaign.title}")
-                                vm.editingDonationId = null
-                                isProcessing = false
-                                vm.navigateBack()
-                            } else {
-                                Toast.makeText(context, "Failed to update donation.", Toast.LENGTH_SHORT).show()
-                                isProcessing = false
-                            }
-                        } else {
-                            // Create mode
-                            val donorId = KindlyUtils.currentUserUid()
-                            val pendingId = DonationRepository.insertPendingDonation(
-                                donorId = donorId,
-                                ngoId = currentCampaign.ngoId,
-                                amount = amount,
-                                paymentMethod = paymentMethod,
-                                personalMessage = message,
-                                donorDisplayName = donorName
-                            )
-
-                            if (pendingId == null) {
-                                Toast.makeText(context, "Failed to initiate donation. Please try again.", Toast.LENGTH_SHORT).show()
-                                isProcessing = false
-                                return@launch
-                            }
-
-                            val pendingDonation = DonationRepository.getDonationById(pendingId)
-                            if (pendingDonation == null) {
-                                Toast.makeText(context, "Failed to retrieve pending donation.", Toast.LENGTH_SHORT).show()
-                                isProcessing = false
-                                return@launch
-                            }
-
-                            val gateway: PaymentGatewayService = SandboxPaymentGateway()
-                            val result = gateway.authorize(pendingDonation)
-
-                            if (result.success) {
-                                val split = KindlyUtils.splitFees(amount)
-                                val confirmationSuccess =
-                                    DonationRepository.confirmDonation(
-                                        pendingId,
-                                        split.platformFee,
-                                        split.ngoShare
+                                    val success = DonationRepository.updateEditableFields(
+                                        id = editingId,
+                                        amount = amount,
+                                        paymentMethod = paymentMethod,
+                                        personalMessage = message,
+                                        donorDisplayName = donorName
                                     )
 
-                                if (!confirmationSuccess) {
-                                    Toast.makeText(
-                                        context,
-                                        "Unable to confirm donation. Please contact support.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                    isProcessing = false
-                                    return@launch
+                                    if (success) {
+                                        Toast.makeText(context, "Donation updated", Toast.LENGTH_SHORT).show()
+                                        vm.addFeedNotification("DONATION UPDATED: ${KindlyUtils.formatRm(amount)} — ${currentCampaign.title}")
+                                        vm.editingDonationId = null
+                                        isProcessing = false
+                                        vm.navigateBack()
+                                    } else {
+                                        Toast.makeText(context, "Failed to update donation.", Toast.LENGTH_SHORT).show()
+                                        isProcessing = false
+                                    }
                                 }
-
-                                val confirmedDonation =
-                                    DonationRepository.getDonationById(pendingId)
-
-                                if (confirmedDonation == null ||
-                                    confirmedDonation.status != Statuses.Donation.CONFIRMED
-                                ) {
-                                    Toast.makeText(
-                                        context,
-                                        "Unable to verify donation status.",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                    isProcessing = false
-                                    return@launch
-                                }
-
-                                val txn = PaymentTransaction(
-                                    paymentId = java.util.UUID.randomUUID().toString(),
-                                    donationId = pendingId,
-                                    gatewayReference = result.gatewayReference,
-                                    amount = amount,
-                                    gatewayFee = result.gatewayFee,
-                                    paymentStatus = "success",
-                                    processedAt = java.time.Instant.now().toString(),
-                                    createdAt = java.time.Instant.now().toString()
-                                )
-                                DonationRepository.insertPaymentTransaction(txn)
-                                KindlyUtils.logActivity(donorId, "DONATION CONFIRMED", "${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}", "DONATION")
-                                vm.addFeedNotification(
-                                    "DONATION CONFIRMED\n" +
-                                            "${KindlyUtils.formatRm(amount)} donated to " +
-                                            currentCampaign.ngoName
-                                )
-
-                                vm.lastDonation = confirmedDonation
-                                vm.lastPaymentTransaction = txn
-                                vm.lastDonationNgoName = currentCampaign.ngoName
-                                vm.lastDonationCampaignTitle = currentCampaign.title
-                                vm.selectedDonationNgoId = null
-
-                                isProcessing = false
-                                vm.navigateTo(Screen.PaymentResult)
-                            } else {
-                                DonationRepository.updateDonationStatus(pendingId, Statuses.Donation.FAILED)
-                                val failedDonation = DonationRepository.getDonationById(pendingId) ?: pendingDonation
-
-                                val ref = if (result.gatewayReference.isNotBlank()) result.gatewayReference else "KN-" + java.time.Instant.now().toEpochMilli()
-                                val txn = PaymentTransaction(
-                                    paymentId = java.util.UUID.randomUUID().toString(),
-                                    donationId = pendingId,
-                                    gatewayReference = ref,
-                                    amount = amount,
-                                    gatewayFee = result.gatewayFee,
-                                    paymentStatus = "failed",
-                                    processedAt = java.time.Instant.now().toString(),
-                                    createdAt = java.time.Instant.now().toString()
-                                )
-                                DonationRepository.insertPaymentTransaction(txn)
-
-                                vm.lastDonation = failedDonation
-                                vm.lastPaymentTransaction = txn
-                                vm.lastDonationNgoName = currentCampaign.ngoName
-                                vm.lastDonationCampaignTitle = currentCampaign.title
-                                vm.selectedDonationNgoId = null
-
-                                isProcessing = false
-                                vm.navigateTo(Screen.PaymentResult)
                             }
+                        },
+                        enabled = isFormValid,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KindlyTeal,
+                            disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isProcessing) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                        } else {
+                            Text(
+                                text = "SAVE CHANGES",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color.White
+                            )
                         }
                     }
-                },
-                enabled = isFormValid,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = KindlyTeal,
-                    disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(48.dp),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                if (isProcessing) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
-                } else {
-                    Text(
-                        text = if (isEditMode) "SAVE CHANGES" else "PROCEED TO PAYMENT",
-                        fontFamily = GoogleSans,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = Color.White
-                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            val editing = editingId ?: return@OutlinedButton
+                            if (!isFormValid) return@OutlinedButton
+                            isProcessing = true
+
+                            scope.launch {
+                                val current = DonationRepository.getDonationById(editing)
+                                if (current == null || !current.status.equals(Statuses.Donation.PENDING, ignoreCase = true)) {
+                                    Toast.makeText(context, "Only pending donations can be paid.", Toast.LENGTH_SHORT).show()
+                                    vm.editingDonationId = null
+                                    isProcessing = false
+                                    vm.navigateBack()
+                                    return@launch
+                                }
+
+                                val success = DonationRepository.updateEditableFields(
+                                    id = editing,
+                                    amount = amount,
+                                    paymentMethod = paymentMethod,
+                                    personalMessage = message,
+                                    donorDisplayName = donorName
+                                )
+
+                                if (!success) {
+                                    Toast.makeText(context, "Failed to update donation.", Toast.LENGTH_SHORT).show()
+                                    isProcessing = false
+                                    return@launch
+                                }
+
+                                val match = campaigns.find { it.ngoId == current.ngoId }
+                                val paid = vm.payPendingDonation(editing, match?.ngoName ?: current.ngoId, match?.title ?: "")
+                                vm.editingDonationId = null
+                                isProcessing = false
+
+                                if (paid) {
+                                    vm.navigateTo(Screen.PaymentResult)
+                                } else {
+                                    Toast.makeText(context, "Unable to complete payment — the donation stays as a pending draft.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        enabled = isFormValid,
+                        border = BorderStroke(1.dp, KindlyMist),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isProcessing) {
+                            CircularProgressIndicator(color = KindlyTeal, modifier = Modifier.size(24.dp))
+                        } else {
+                            Text(
+                                text = "PAY NOW",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = KindlyInk
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val currentCampaign = selectedCampaign ?: return@OutlinedButton
+                            if (!isFormValid) return@OutlinedButton
+                            isProcessing = true
+
+                            scope.launch {
+                                val pendingId = DonationRepository.insertPendingDonation(
+                                    donorId = KindlyUtils.currentUserUid(),
+                                    ngoId = currentCampaign.ngoId,
+                                    amount = amount,
+                                    paymentMethod = paymentMethod,
+                                    personalMessage = message,
+                                    donorDisplayName = donorName
+                                )
+                                isProcessing = false
+
+                                if (pendingId == null) {
+                                    Toast.makeText(context, "Failed to save draft. Please try again.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Draft saved — pay later from Donation History or Profile.", Toast.LENGTH_LONG).show()
+                                    vm.addFeedNotification("DONATION DRAFT SAVED: ${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}")
+                                    vm.selectedDonationNgoId = null
+                                    vm.navigateBack()
+                                }
+                            }
+                        },
+                        enabled = isFormValid,
+                        border = BorderStroke(1.dp, KindlyMist),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isProcessing) {
+                            CircularProgressIndicator(color = KindlyTeal, modifier = Modifier.size(24.dp))
+                        } else {
+                            Text(
+                                text = "SAVE AS DRAFT",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = KindlyInk
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val currentCampaign = selectedCampaign ?: return@Button
+                            if (!isFormValid) return@Button
+                            isProcessing = true
+
+                            scope.launch {
+                                val donorId = KindlyUtils.currentUserUid()
+                                val pendingId = DonationRepository.insertPendingDonation(
+                                    donorId = donorId,
+                                    ngoId = currentCampaign.ngoId,
+                                    amount = amount,
+                                    paymentMethod = paymentMethod,
+                                    personalMessage = message,
+                                    donorDisplayName = donorName
+                                )
+
+                                if (pendingId == null) {
+                                    Toast.makeText(context, "Failed to initiate donation. Please try again.", Toast.LENGTH_SHORT).show()
+                                    isProcessing = false
+                                    return@launch
+                                }
+
+                                val paid = vm.payPendingDonation(pendingId, currentCampaign.ngoName, currentCampaign.title)
+                                if (paid) {
+                                    vm.selectedDonationNgoId = null
+                                    isProcessing = false
+                                    vm.navigateTo(Screen.PaymentResult)
+                                } else {
+                                    Toast.makeText(context, "Unable to complete payment — the donation stays as a pending draft.", Toast.LENGTH_LONG).show()
+                                    isProcessing = false
+                                }
+                            }
+                        },
+                        enabled = isFormValid,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = KindlyTeal,
+                            disabledContainerColor = KindlyMist.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isProcessing) {
+                            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                        } else {
+                            Text(
+                                text = "PROCEED TO PAYMENT",
+                                fontFamily = GoogleSans,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
 

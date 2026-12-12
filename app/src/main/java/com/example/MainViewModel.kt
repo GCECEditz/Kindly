@@ -16,8 +16,11 @@ import com.example.data.AccountRepository
 import com.example.data.AiTranscriptRepository
 import com.example.data.BudgetRecord
 import com.example.data.DbTables
+import com.example.data.DonationRepository
 import com.example.data.KindlyUtils
+import com.example.data.PaymentGatewayService
 import com.example.data.ProfileRepository
+import com.example.data.SandboxPaymentGateway
 import com.example.data.Statuses
 import com.example.model.ChatMessage
 import com.example.model.FundraisingProgress
@@ -561,6 +564,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var lastPaymentTransaction by mutableStateOf<com.example.data.PaymentTransaction?>(null)
     var lastDonationNgoName by mutableStateOf<String>("")
     var lastDonationCampaignTitle by mutableStateOf<String>("")
+
+    // Shared pay-later flow: authorizes a PENDING donation through the sandbox gateway
+    // and settles it (confirmed + receipt data, or failed + receipt data).
+    // Returns true when the flow ran and the receipt state (lastDonation / lastPaymentTransaction /
+    // lastDonationNgoName / lastDonationCampaignTitle) is populated — callers then navigate to
+    // Screen.PaymentResult. Returns false when the row is missing, no longer pending, or the
+    // confirm write failed (caller shows a toast and stays put).
+    suspend fun payPendingDonation(donationId: String, ngoName: String, campaignTitle: String): Boolean {
+        val donation = DonationRepository.getDonationById(donationId) ?: return false
+        if (!donation.status.equals(Statuses.Donation.PENDING, ignoreCase = true)) return false
+
+        val resolvedNgoName = ngoName.ifBlank { donation.ngoId }
+        val resolvedTitle = campaignTitle.ifBlank { resolvedNgoName }
+        val gateway: PaymentGatewayService = SandboxPaymentGateway()
+        val result = gateway.authorize(donation)
+
+        if (result.success) {
+            val split = KindlyUtils.splitFees(donation.amount)
+            if (!DonationRepository.confirmDonation(donationId, split.platformFee, split.ngoShare)) {
+                // Authorized but the confirm write failed: leave the row PENDING — it stays a
+                // draft the user can pay again from history.
+                return false
+            }
+            val confirmed = DonationRepository.getDonationById(donationId) ?: return false
+            val txn = com.example.data.PaymentTransaction(
+                paymentId = UUID.randomUUID().toString(),
+                donationId = donationId,
+                gatewayReference = result.gatewayReference,
+                amount = donation.amount,
+                gatewayFee = result.gatewayFee,
+                paymentStatus = "success",
+                processedAt = Instant.now().toString(),
+                createdAt = Instant.now().toString()
+            )
+            DonationRepository.insertPaymentTransaction(txn)
+            KindlyUtils.logActivity(donation.donorId, "DONATION CONFIRMED", "${KindlyUtils.formatRm(donation.amount)} to ${resolvedNgoName}", "DONATION")
+            addFeedNotification("DONATION CONFIRMED\n${KindlyUtils.formatRm(donation.amount)} donated to ${resolvedNgoName}")
+            lastDonation = confirmed
+            lastPaymentTransaction = txn
+            lastDonationNgoName = resolvedNgoName
+            lastDonationCampaignTitle = resolvedTitle
+            return true
+        } else {
+            DonationRepository.updateDonationStatus(donationId, Statuses.Donation.FAILED)
+            val failed = DonationRepository.getDonationById(donationId) ?: donation
+            val ref = if (result.gatewayReference.isNotBlank()) result.gatewayReference else "KN-" + Instant.now().toEpochMilli()
+            val txn = com.example.data.PaymentTransaction(
+                paymentId = UUID.randomUUID().toString(),
+                donationId = donationId,
+                gatewayReference = ref,
+                amount = donation.amount,
+                gatewayFee = result.gatewayFee,
+                paymentStatus = "failed",
+                processedAt = Instant.now().toString(),
+                createdAt = Instant.now().toString()
+            )
+            DonationRepository.insertPaymentTransaction(txn)
+            lastDonation = failed
+            lastPaymentTransaction = txn
+            lastDonationNgoName = resolvedNgoName
+            lastDonationCampaignTitle = resolvedTitle
+            return true
+        }
+    }
 
 
 
