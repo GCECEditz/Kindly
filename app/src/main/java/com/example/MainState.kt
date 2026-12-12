@@ -59,5 +59,6 @@ data class NotificationItem(
     val id: String = java.util.UUID.randomUUID().toString(),
     val message: String,
     val timestamp: Long = System.currentTimeMillis(),
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    val eventType: String = "GENERAL"
 )

@@ -1,5 +1,7 @@
 package com.example.screens
 
+import java.util.UUID
+import com.example.data.NotificationEventType
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -414,14 +416,21 @@ fun RealDonationHistoryCard(
                             if (current != null && current.status.equals(Statuses.Donation.PENDING, ignoreCase = true)) {
                                 val success = DonationRepository.updateDonationStatus(donation.donationId, Statuses.Donation.RETRACTED)
                                 if (success) {
+                                    val notificationId = UUID.randomUUID().toString()
+
                                     KindlyUtils.logActivity(
-                                        KindlyUtils.currentUserUid(),
-                                        "DONATION RETRACTED",
-                                        "${KindlyUtils.formatRm(donation.amount)} to ${item.ngoName}",
-                                        "DONATION"
+                                        userId = KindlyUtils.currentUserUid(),
+                                        title = "DONATION RETRACTED",
+                                        message = "${KindlyUtils.formatRm(donation.amount)} to ${item.ngoName}",
+                                        type = NotificationEventType.DONATION,
+                                        notificationId = notificationId
                                     )
                                     Toast.makeText(context, "Donation retracted", Toast.LENGTH_SHORT).show()
-                                    vm.addFeedNotification("DONATION RETRACTED: ${KindlyUtils.formatRm(donation.amount)} to ${item.ngoName}")
+                                    vm.addFeedNotification(
+                                        message = "DONATION RETRACTED: ${KindlyUtils.formatRm(donation.amount)} to ${item.ngoName}",
+                                        eventType = NotificationEventType.DONATION,
+                                        notificationId = notificationId
+                                    )
                                     onStatusUpdated()
                                 } else {
                                     Toast.makeText(context, "Failed to retract donation", Toast.LENGTH_SHORT).show()

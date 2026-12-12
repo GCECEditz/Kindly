@@ -1,5 +1,6 @@
 package com.example.screens
 
+import com.example.data.NotificationEventType
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -511,7 +512,10 @@ fun ProposalEditorScreen(
                                 )
                                 if (success) {
                                     Toast.makeText(context, "Proposal saved as draft", Toast.LENGTH_SHORT).show()
-                                    vm.addFeedNotification("PROPOSAL DRAFT SAVED: ${trimmedTitle}")
+                                    vm.addFeedNotification(
+                                        message = "PROPOSAL DRAFT SAVED: ${trimmedTitle}",
+                                        eventType = NotificationEventType.PROPOSAL
+                                    )
                                     vm.editingProposalId = null
                                     vm.selectedNgoId = null
                                     vm.navigateBack()
@@ -528,7 +532,10 @@ fun ProposalEditorScreen(
                                 )
                                 if (newId != null) {
                                     Toast.makeText(context, "Proposal saved as draft", Toast.LENGTH_SHORT).show()
-                                    vm.addFeedNotification("PROPOSAL DRAFT SAVED: ${trimmedTitle}")
+                                    vm.addFeedNotification(
+                                        message = "PROPOSAL DRAFT SAVED: ${trimmedTitle}",
+                                        eventType = NotificationEventType.PROPOSAL
+                                    )
                                     vm.editingProposalId = null
                                     vm.selectedNgoId = null
                                     vm.navigateBack()

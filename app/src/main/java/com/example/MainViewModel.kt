@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.data.NotificationEventType
+import com.example.data.SocialSyncState
+import com.example.data.SocialSyncStatus
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -109,6 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("message", notification.message)
                 put("timestamp", notification.timestamp)
                 put("isRead", notification.isRead)
+                put("eventType", notification.eventType)
             }
 
             jsonArray.put(jsonObject)
@@ -145,7 +149,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             ),
                             message = item.getString("message"),
                             timestamp = item.optLong("timestamp", 0L),
-                            isRead = item.optBoolean("isRead", false)
+                            isRead = item.optBoolean("isRead", false),
+                            eventType = item.optString(
+                                "eventType",
+                                NotificationEventType.GENERAL
+                            )
                         )
                     )
                 } else if (item is String) {
@@ -213,9 +221,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 addFeedNotification(
-                    "FUNDRAISING MILESTONE: $milestone% REACHED\n" +
+                    message = "FUNDRAISING MILESTONE: $milestone% REACHED\n" +
                             "$ngoName\n" +
-                            "RM $raised / RM $goal raised"
+                            "RM $raised / RM $goal raised",
+                    eventType = NotificationEventType.MILESTONE
                 )
 
                 reachedMilestones.add(
@@ -271,11 +280,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Create notification automatically
-    fun addFeedNotification(message: String) {
-        feedItems.add(
-            0,
-            NotificationItem(message = message)
+    fun addFeedNotification(
+        message: String,
+        eventType: String = NotificationEventType.GENERAL,
+        notificationId: String = UUID.randomUUID().toString()
+    ) {
+        if (message.isBlank()) return
+
+        if (!NotificationEventType.isValid(eventType)) return
+
+        if (feedItems.any { it.id == notificationId }) return
+
+        val notification = NotificationItem(
+            id = notificationId,
+            message = message,
+            timestamp = System.currentTimeMillis(),
+            isRead = false,
+            eventType = eventType
         )
+
+        feedItems.add(0, notification)
 
         saveFeedItems()
     }
@@ -599,8 +623,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 createdAt = Instant.now().toString()
             )
             DonationRepository.insertPaymentTransaction(txn)
-            KindlyUtils.logActivity(donation.donorId, "DONATION CONFIRMED", "${KindlyUtils.formatRm(donation.amount)} to ${resolvedNgoName}", "DONATION")
-            addFeedNotification("DONATION CONFIRMED\n${KindlyUtils.formatRm(donation.amount)} donated to ${resolvedNgoName}")
+
+            val notificationId = UUID.randomUUID().toString()
+
+            KindlyUtils.logActivity(
+                userId = donation.donorId,
+                title = "DONATION CONFIRMED",
+                message = "${KindlyUtils.formatRm(donation.amount)} to ${resolvedNgoName}",
+                type = NotificationEventType.DONATION,
+                notificationId = notificationId
+            )
+
+            addFeedNotification(
+                message = "DONATION CONFIRMED\n${KindlyUtils.formatRm(donation.amount)} donated to ${resolvedNgoName}",
+                eventType = NotificationEventType.DONATION,
+                notificationId = notificationId
+            )
             lastDonation = confirmed
             lastPaymentTransaction = txn
             lastDonationNgoName = resolvedNgoName
@@ -738,11 +776,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             // 1. Log donation & activity (recomputeNgoTotals won't overwrite fundraising_progress anymore)
             com.example.data.DonationRepository.recomputeNgoTotals(userId, ngoId)
+            val notificationId = UUID.randomUUID().toString()
+
             com.example.data.KindlyUtils.logActivity(
-                userId,
-                "DONATION CONFIRMED",
-                "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName",
-                "DONATION"
+                userId = userId,
+                title = "DONATION CONFIRMED",
+                message = "${com.example.data.KindlyUtils.formatRm(donationAmount)} to $ngoName",
+                type = NotificationEventType.DONATION,
+                notificationId = notificationId
             )
 
 // 2. Fetch the latest active campaign row for this NGO
@@ -804,7 +845,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val donationMessage =
                     "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
 
-                addFeedNotification(donationMessage)
+                addFeedNotification(
+                    message = donationMessage,
+                    eventType = NotificationEventType.DONATION,
+                    notificationId = notificationId
+                )
 
                 // Force reload progress from database to refresh and reset all modified variables
                 qrLoadedNgoIds.remove(ngoId)
@@ -1083,7 +1128,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fos.close()
 
             Log.d("MainViewModel", "Campaign PDF Report successfully saved to ${pdfFile.absolutePath}")
-            addFeedNotification("PDF Report generated for $ngoName")
+            addFeedNotification(
+                message = "PDF Report generated for $ngoName",
+                eventType = NotificationEventType.REPORT
+            )
             return pdfFile
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to generate campaign report PDF", e)
@@ -1217,6 +1265,14 @@ fun loadFundraisingProgress(
 
     val socialDrafts = mutableStateListOf<SocialDraft>()
 
+    // Social media cloud synchronization state
+    private val _socialSyncState = MutableStateFlow(
+        SocialSyncState(
+            status = SocialSyncStatus.DISABLED
+        )
+    )
+
+    val socialSyncState = _socialSyncState.asStateFlow()
     private fun getSocialKey(): String {
         val userId = loggedInEmail.trim().lowercase()
 
@@ -1404,13 +1460,25 @@ fun loadFundraisingProgress(
             sheetLink = sheetLink
         )
         _budgets.update { budgets -> budgets + newBudget }
+        val notificationId = UUID.randomUUID().toString()
+
         addFeedNotification(
-            "NEW BUDGET CREATED: ${name.uppercase()}"
+            message = "NEW BUDGET CREATED: ${name.uppercase()}",
+            eventType = NotificationEventType.BUDGET,
+            notificationId = notificationId
         )
+
         val cleanEmail = KindlyUtils.currentUserUid()
+
         if (cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
             viewModelScope.launch {
-                KindlyUtils.logActivity(cleanEmail, "BUDGET_CREATED", name.uppercase(), "BUDGET")
+                KindlyUtils.logActivity(
+                    userId = cleanEmail,
+                    title = "BUDGET_CREATED",
+                    message = name.uppercase(),
+                    type = NotificationEventType.BUDGET,
+                    notificationId = notificationId
+                )
             }
         }
     }
@@ -1440,19 +1508,24 @@ fun loadFundraisingProgress(
                 return@withContext
             }
 
+            val notificationId = UUID.randomUUID().toString()
+
             withContext(Dispatchers.Main) {
                 _budgets.update { budgets -> budgets - b }
 
                 addFeedNotification(
-                    "DELETED BUDGET: ${b.name}"
+                    message = "DELETED BUDGET: ${b.name}",
+                    eventType = NotificationEventType.BUDGET,
+                    notificationId = notificationId
                 )
             }
 
             KindlyUtils.logActivity(
-                cleanEmail,
-                "BUDGET_DELETED",
-                b.name,
-                "BUDGET"
+                userId = cleanEmail,
+                title = "BUDGET_DELETED",
+                message = b.name,
+                type = NotificationEventType.BUDGET,
+                notificationId = notificationId
             )
         }
     }
@@ -1504,6 +1577,7 @@ fun loadFundraisingProgress(
                 return@withContext
             }
 
+            val notificationId = UUID.randomUUID().toString()
             withContext(Dispatchers.Main) {
                 _budgets.update { budgets ->
                     budgets.map { budget ->
@@ -1519,15 +1593,18 @@ fun loadFundraisingProgress(
                 }
 
                 addFeedNotification(
-                    "RENAMED BUDGET: ${old.name} TO ${newName.uppercase()}"
+                    message = "RENAMED BUDGET: ${old.name} TO ${newName.uppercase()}",
+                    eventType = NotificationEventType.BUDGET,
+                    notificationId = notificationId
                 )
             }
 
             KindlyUtils.logActivity(
-                cleanEmail,
-                "BUDGET_RENAMED",
-                "${old.name} TO ${newName.uppercase()}",
-                "BUDGET"
+                userId = cleanEmail,
+                title = "BUDGET_RENAMED",
+                message = "${old.name} TO ${newName.uppercase()}",
+                type = NotificationEventType.BUDGET,
+                notificationId = notificationId
             )
         }
     }
@@ -2083,7 +2160,8 @@ fun loadFundraisingProgress(
             saveSocialDrafts()
 
             addFeedNotification(
-                "SHARED A POST ON ${draft.platform.uppercase()}"
+                message = "SHARED A POST ON ${draft.platform.uppercase()}",
+                eventType = NotificationEventType.SOCIAL_MEDIA
             )
         }
     }
@@ -2125,9 +2203,10 @@ fun loadFundraisingProgress(
 
         // Generate notification after successful deletion
         addFeedNotification(
-            "SOCIAL POST DELETED\n" +
+            message = "SOCIAL POST DELETED\n" +
                     "${draft.platform} post for ${draft.ngoName} " +
-                    "has been deleted."
+                    "has been deleted.",
+            eventType = NotificationEventType.SOCIAL_MEDIA
         )
 
         return true

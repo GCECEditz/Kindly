@@ -1,5 +1,6 @@
 package com.example.screens
 
+import com.example.data.NotificationEventType
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -641,7 +642,10 @@ fun DonateScreen(
 
                                     if (success) {
                                         Toast.makeText(context, "Donation updated", Toast.LENGTH_SHORT).show()
-                                        vm.addFeedNotification("DONATION UPDATED: ${KindlyUtils.formatRm(amount)} — ${currentCampaign.title}")
+                                        vm.addFeedNotification(
+                                            message = "DONATION UPDATED: ${KindlyUtils.formatRm(amount)} — ${currentCampaign.title}",
+                                            eventType = NotificationEventType.DONATION
+                                        )
                                         vm.editingDonationId = null
                                         isProcessing = false
                                         vm.navigateBack()
@@ -767,7 +771,10 @@ fun DonateScreen(
                                     Toast.makeText(context, "Failed to save draft. Please try again.", Toast.LENGTH_SHORT).show()
                                 } else {
                                     Toast.makeText(context, "Draft saved — pay later from Donation History or Profile.", Toast.LENGTH_LONG).show()
-                                    vm.addFeedNotification("DONATION DRAFT SAVED: ${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}")
+                                    vm.addFeedNotification(
+                                        message = "DONATION DRAFT SAVED: ${KindlyUtils.formatRm(amount)} to ${currentCampaign.ngoName}",
+                                        eventType = NotificationEventType.DONATION
+                                    )
                                     vm.selectedDonationNgoId = null
                                     vm.navigateBack()
                                 }

@@ -1,5 +1,7 @@
 package com.example.screens
 
+import java.util.UUID
+import com.example.data.NotificationEventType
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -375,15 +377,21 @@ fun ProposalsScreen(
                                 sentAt = now
                             )
                             if (success) {
+                                val notificationId = UUID.randomUUID().toString()
+
                                 KindlyUtils.logActivity(
-                                    KindlyUtils.currentUserUid(),
-                                    "PROPOSAL SENT",
-                                    "${target.proposal.title} sent to ${target.ngoName}",
-                                    "PROPOSAL"
+                                    userId = KindlyUtils.currentUserUid(),
+                                    title = "PROPOSAL SENT",
+                                    message = "${target.proposal.title} sent to ${target.ngoName}",
+                                    type = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
                                 )
+
                                 vm.addFeedNotification(
-                                    "PROPOSAL SUBMITTED: ${target.proposal.title}\n" +
-                                            "NGO: ${target.ngoName}"
+                                    message = "PROPOSAL SUBMITTED: ${target.proposal.title}\n" +
+                                            "NGO: ${target.ngoName}",
+                                    eventType = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
                                 )
                                 Toast.makeText(context, "Proposal sent to ${target.ngoName}", Toast.LENGTH_SHORT).show()
                                 // Open email app
@@ -483,24 +491,29 @@ fun ProposalsScreen(
                                 choice
                             )
                             if (success) {
-                                val actionTitle = if (choice == Statuses.Proposal.APPROVED) "PROPOSAL APPROVED" else "PROPOSAL REJECTED"
+                                val notificationId = UUID.randomUUID().toString()
+
+                                val actionTitle =
+                                    if (choice == Statuses.Proposal.APPROVED) {
+                                        "PROPOSAL APPROVED"
+                                    } else {
+                                        "PROPOSAL REJECTED"
+                                    }
+
                                 KindlyUtils.logActivity(
-                                    KindlyUtils.currentUserUid(),
-                                    actionTitle,
-                                    target.proposal.title,
-                                    "PROPOSAL"
+                                    userId = KindlyUtils.currentUserUid(),
+                                    title = actionTitle,
+                                    message = target.proposal.title,
+                                    type = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
                                 )
-                                if (choice == Statuses.Proposal.APPROVED) {
-                                    vm.addFeedNotification(
-                                        "PROPOSAL APPROVED: ${target.proposal.title}\n" +
-                                                "NGO: ${target.ngoName}"
-                                    )
-                                } else {
-                                    vm.addFeedNotification(
-                                        "PROPOSAL REJECTED: ${target.proposal.title}\n" +
-                                                "NGO: ${target.ngoName}"
-                                    )
-                                }
+
+                                vm.addFeedNotification(
+                                    message = "$actionTitle: ${target.proposal.title}\n" +
+                                            "NGO: ${target.ngoName}",
+                                    eventType = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
+                                )
                                 if (choice == Statuses.Proposal.APPROVED) {
                                     Toast.makeText(context, "Proposal marked APPROVED", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -545,15 +558,21 @@ fun ProposalsScreen(
                         scope.launch {
                             val success = ProposalRepository.deleteProposal(target.proposal.proposalId)
                             if (success) {
+                                val notificationId = UUID.randomUUID().toString()
+
                                 KindlyUtils.logActivity(
-                                    KindlyUtils.currentUserUid(),
-                                    "PROPOSAL DELETED",
-                                    target.proposal.title,
-                                    "PROPOSAL"
+                                    userId = KindlyUtils.currentUserUid(),
+                                    title = "PROPOSAL DELETED",
+                                    message = target.proposal.title,
+                                    type = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
                                 )
+
                                 vm.addFeedNotification(
-                                    "PROPOSAL DELETED: ${target.proposal.title}\n" +
-                                            "NGO: ${target.ngoName}"
+                                    message = "PROPOSAL DELETED: ${target.proposal.title}\n" +
+                                            "NGO: ${target.ngoName}",
+                                    eventType = NotificationEventType.PROPOSAL,
+                                    notificationId = notificationId
                                 )
                                 Toast.makeText(context, "Proposal deleted", Toast.LENGTH_SHORT).show()
                                 loadProposals()

@@ -76,7 +76,8 @@ object KindlyUtils {
         userId: String,
         title: String,
         message: String,
-        type: String
+        type: String,
+        notificationId: String = UUID.randomUUID().toString()
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanUserId = userId.trim().lowercase()
         if (cleanUserId.isBlank() || cleanUserId == "anonymous_user") {
@@ -86,6 +87,7 @@ object KindlyUtils {
         try {
             ensureUserRow(cleanUserId)
             val record = NotificationRecord(
+                notificationId = notificationId,
                 userId = cleanUserId,
                 type = type,
                 eventText = "$title: $message",
