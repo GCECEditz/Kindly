@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,6 +168,8 @@ fun QrCodeScreen(
     var inputGoalAmount by remember(vm.selectedNgo.id, vm.qrGoalAmount) { mutableStateOf(vm.qrGoalAmount.toString()) }
     var inputDonationUrl by remember(vm.selectedNgo.id, vm.qrContent) { mutableStateOf(vm.qrContent) }
     var configureError by remember { mutableStateOf<String?>(null) }
+    var isSimulating by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
 
     // ==================================================
     // MAIN SCREEN
@@ -534,116 +538,69 @@ fun QrCodeScreen(
         // QR CODE
         // ==================================================
 
+
+
         item {
             Card(
-                modifier =
-                    Modifier.size(
-                        230.dp
-                    ),
-                shape =
-                    RoundedCornerShape(
-                        16.dp
-                    ),
-                colors =
-                    CardDefaults.cardColors(
-                        containerColor =
-                            Color.White
-                    ),
-                border =
-                    BorderStroke(
-                        2.dp,
-                        KindlyInk
-                    )
+                modifier = Modifier
+                    .size(230.dp)
+                    .clickable(enabled = qrBitmap != null && !vm.qrIsLoading && !isSimulating) {
+                        scope.launch {
+                            isSimulating = true
+                            try {
+                                val donatedAmount = vm.simulateQrDonation(
+                                    vm.selectedNgo.id,
+                                    vm.selectedNgo.name
+                                )
+                                if (donatedAmount > 0.0) {
+                                    Toast.makeText(
+                                        context,
+                                        "RM ${String.format(Locale.US, "%.2f", donatedAmount)} donated to ${vm.selectedNgo.name} — thank you!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Simulation failed — check Logcat (QR_DONATION)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            } finally {
+                                isSimulating = false
+                            }
+                        }
+                    },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(2.dp, KindlyInk)
             ) {
                 Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .padding(
-                                14.dp
-                            ),
-                    contentAlignment =
-                        Alignment.Center
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     when {
-                        // Loading Supabase
-                        vm.qrIsLoading -> {
-
-                            CircularProgressIndicator(
-                                color =
-                                    KindlyInk
-                            )
+                        vm.qrIsLoading || isSimulating -> {
+                            CircularProgressIndicator(color = KindlyInk)
                         }
-                        // QR available
                         qrBitmap != null -> {
-
                             Image(
                                 bitmap = qrBitmap.asImageBitmap(),
-
-                                contentDescription =
-                                    "Donation QR for ${vm.selectedNgo.name}",
-
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable {
-                                        scope.launch {
-                                            val donatedAmount = vm.simulateQrDonation(vm.selectedNgo.id, vm.selectedNgo.name)
-                                            if (donatedAmount > 0.0) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "RM ${String.format(Locale.US, "%.2f", donatedAmount)} donated to ${vm.selectedNgo.name} — thank you!",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                                vm.loadFundraisingProgress(vm.selectedNgo.id)
-                                            }
-                                        }
-                                    }
+                                contentDescription = "Donation QR for ${vm.selectedNgo.name}",
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                        // Error
                         else -> {
-
                             Text(
-
-                                text =
-                                    "QR not available",
-
-                                color =
-                                    KindlyCoral,
-
-                                textAlign =
-                                    TextAlign.Center
+                                text = "QR not available",
+                                color = KindlyCoral,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
             }
-            Spacer(
-                modifier =
-                    Modifier.height(10.dp)
-            )
-            Text(
-                text =
-                    "Scan to support ${vm.selectedNgo.name}",
-
-                color =
-                    KindlySage,
-
-                fontSize =
-                    13.sp,
-
-                textAlign =
-                    TextAlign.Center,
-
-                modifier =
-                    Modifier.padding(
-                        horizontal = 24.dp
-                    )
-            )
-            Spacer(
-                modifier =
-                    Modifier.height(28.dp)
-            )
         }
 
         // ==================================================
@@ -945,68 +902,156 @@ fun QrCodeScreen(
     // ==================================================
     // CONFIGURE CAMPAIGN DIALOG (MANUAL PROGRESS INITIALIZER)
     // ==================================================
+
     if (showConfigureDialog) {
+        // Live per-field validation as the user types
+        val startingTrimmed = inputStartingAmount.trim()
+        val startingParsed = startingTrimmed.toDoubleOrNull()
+        val startingFieldError: String? = when {
+            startingTrimmed.isEmpty() -> "Starting amount is required."
+            startingParsed == null || !startingParsed.isFinite() -> "Enter a valid number (e.g. 150.00)."
+            startingParsed < 0.0 -> "Starting amount cannot be negative (< RM 0.00)."
+            startingParsed < vm.qrRaisedAmount ->
+                "Cannot be less than current raised amount (RM ${String.format(Locale.US, "%.2f", vm.qrRaisedAmount)})."
+            else -> null
+        }
+
+        val goalTrimmed = inputGoalAmount.trim()
+        val goalParsed = goalTrimmed.toDoubleOrNull()
+        val goalFieldError: String? = when {
+            goalTrimmed.isEmpty() -> "Goal amount is required."
+            goalParsed == null || !goalParsed.isFinite() -> "Enter a valid number (e.g. 500.00)."
+            goalParsed <= 0.0 -> "Goal amount must be greater than RM 0.00."
+            startingParsed != null && startingParsed.isFinite() && goalParsed < startingParsed ->
+                "Goal amount cannot be less than starting amount (RM ${String.format(Locale.US, "%.2f", startingParsed)})."
+            else -> null
+        }
+
+        val urlTrimmed = inputDonationUrl.trim()
+        val urlFieldError: String? = when {
+            urlTrimmed.isEmpty() -> "Donation channel URL is required."
+            !urlTrimmed.startsWith("http://") && !urlTrimmed.startsWith("https://") ->
+                "URL must start with http:// or https://"
+            urlTrimmed.length <= 8 || urlTrimmed.contains(" ") ->
+                "Enter a valid web address without spaces."
+            else -> null
+        }
+
+        val hasValidationErrors = startingFieldError != null || goalFieldError != null || urlFieldError != null
+
         AlertDialog(
-            onDismissRequest = { showConfigureDialog = false },
+            onDismissRequest = {
+                if (!isSaving) {
+                    configureError = null
+                    showConfigureDialog = false
+                }
+            },
             title = { Text("Configure Campaign / Progress", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = inputStartingAmount,
-                        onValueChange = { inputStartingAmount = it },
+                        onValueChange = {
+                            inputStartingAmount = it
+                            configureError = null
+                        },
                         label = { Text("Starting Raised Amount (RM)") },
+                        isError = startingFieldError != null,
+                        supportingText = {
+                            if (startingFieldError != null) {
+                                Text(text = startingFieldError, color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        enabled = !isSaving,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = inputGoalAmount,
-                        onValueChange = { inputGoalAmount = it },
-                        label = { Text("Goal Amount (RM) *must be > 0") },
+                        onValueChange = {
+                            inputGoalAmount = it
+                            configureError = null
+                        },
+                        label = { Text("Goal Amount (RM)") },
+                        isError = goalFieldError != null,
+                        supportingText = {
+                            if (goalFieldError != null) {
+                                Text(text = goalFieldError, color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        enabled = !isSaving,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = inputDonationUrl,
-                        onValueChange = { inputDonationUrl = it },
+                        onValueChange = {
+                            inputDonationUrl = it
+                            configureError = null
+                        },
                         label = { Text("Donation Channel URL (http/https)") },
+                        isError = urlFieldError != null,
+                        supportingText = {
+                            if (urlFieldError != null) {
+                                Text(text = urlFieldError, color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        singleLine = true,
+                        enabled = !isSaving,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    // Server / Supabase save errors appear here
                     if (configureError != null) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(text = configureError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        Text(
+                            text = configureError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isSaving && !hasValidationErrors,
                     onClick = {
-                        val starting = inputStartingAmount.toDoubleOrNull() ?: 0.0
-                        val goal = inputGoalAmount.toDoubleOrNull() ?: 0.0
-                        if (goal <= 0.0) {
-                            configureError = "Goal amount must be greater than zero."
-                            return@TextButton
-                        }
-                        val url = inputDonationUrl.trim()
-                        if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
-                            configureError = "Donation channel link must be a valid http/https URL."
-                            return@TextButton
-                        }
+                        val starting = startingParsed ?: return@TextButton
+                        val goal = goalParsed ?: return@TextButton
+
                         scope.launch {
-                            val res = vm.saveManualProgressRecord(vm.selectedNgo.id, starting, goal, url)
-                            if (res.isSuccess) {
-                                showConfigureDialog = false
-                                Toast.makeText(context, "Campaign progress updated successfully", Toast.LENGTH_SHORT).show()
-                            } else {
-                                configureError = res.exceptionOrNull()?.message ?: "Failed to save progress"
+                            isSaving = true
+                            configureError = null
+                            try {
+                                val res = vm.saveManualProgressRecord(vm.selectedNgo.id, starting, goal, urlTrimmed)
+                                if (res.isSuccess) {
+                                    showConfigureDialog = false
+                                    Toast.makeText(context, "Campaign progress updated successfully", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    configureError = res.exceptionOrNull()?.message ?: "Failed to save progress"
+                                }
+                            } finally {
+                                isSaving = false
                             }
                         }
                     }
                 ) {
-                    Text("Save")
+                    Text(if (isSaving) "Saving..." else "Save")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfigureDialog = false }) {
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        configureError = null
+                        showConfigureDialog = false
+                    }
+                ) {
                     Text("Cancel")
                 }
             }

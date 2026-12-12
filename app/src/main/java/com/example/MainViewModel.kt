@@ -805,11 +805,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (currentCampaign != null) {
                 @Serializable
                 data class UpdateStarting(
-                    @SerialName("starting_amount") val startingAmount: Double,
-                    @SerialName("updated_at") val updatedAt: String
+                    @SerialName("starting_amount") val startingAmount: Double
                 )
                 SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS).update(
-                    UpdateStarting(startingAmount = newRaised, updatedAt = nowStr)
+                    UpdateStarting(startingAmount = newRaised)
                 ) {
                     filter {
                         eq("progress_id", currentCampaign.progressId)
@@ -845,22 +844,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val donationMessage =
                     "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
 
-                addFeedNotification(
-                    message = donationMessage,
-                    eventType = NotificationEventType.DONATION,
-                    notificationId = notificationId
-                )
+                addFeedNotification(donationMessage)
 
-                // Force reload progress from database to refresh and reset all modified variables
+                // Single clean refresh bypassing the session cache
                 qrLoadedNgoIds.remove(ngoId)
-                loadFundraisingProgress(ngoId)
+                loadFundraisingProgress(ngoId, forceRefresh = true)
 
                 checkFundraisingMilestone(
                     ngoId = ngoId,
                     ngoName = ngoName,
                     previousAmount = prevRaised,
                     currentAmount = newRaised,
-                    goalAmount = if (existingProgress.isNotEmpty()) existingProgress.first().goalAmount else 500.0
+                    goalAmount = currentCampaign?.goalAmount ?: 500.0
                 )
             }
 
@@ -884,19 +879,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         goalAmount: Double,
         donationChannelUrl: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        // 1. Validate numeric finiteness and basic bounds
+        if (!startingAmount.isFinite()) {
+            return@withContext Result.failure(IllegalArgumentException("Starting amount must be a valid number."))
+        }
+        if (startingAmount < 0.0) {
+            return@withContext Result.failure(IllegalArgumentException("Starting amount cannot be less than RM 0.00."))
+        }
+        if (startingAmount < qrRaisedAmount) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    "Starting amount cannot be less than the current raised amount (RM ${String.format(Locale.US, "%.2f", qrRaisedAmount)})."
+                )
+            )
+        }
+        if (!goalAmount.isFinite()) {
+            return@withContext Result.failure(IllegalArgumentException("Goal amount must be a valid number."))
+        }
         if (goalAmount <= 0.0) {
             return@withContext Result.failure(IllegalArgumentException("Goal amount must be greater than zero."))
         }
+        if (goalAmount < startingAmount) {
+            return@withContext Result.failure(IllegalArgumentException("Goal amount cannot be less than the starting raised amount."))
+        }
+
         val trimmedUrl = donationChannelUrl.trim()
         if (trimmedUrl.isBlank() || (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://"))) {
             return@withContext Result.failure(IllegalArgumentException("Donation channel link must be a valid http/https URL."))
         }
+
         try {
             val cleanUserId = loggedInEmail.trim().lowercase().ifBlank { "system_admin" }
             KindlyUtils.ensureUserRow(cleanUserId)
             val nowStr = Instant.now().toString()
 
-            // NEW: Two separate data classes instead of UpsertProgress
             @Serializable
             data class InsertProgress(
                 @SerialName("progress_id") val progressId: String,
@@ -918,7 +934,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 @SerialName("updated_at") val updatedAt: String
             )
 
-            // Check existing record
+            // Fetch the latest active campaign row for this NGO
             val existing = SupabaseClient.client.postgrest.from(DbTables.FUNDRAISING_PROGRESS)
                 .select {
                     filter {
@@ -929,10 +945,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .decodeList<FundraisingProgress>()
 
+            val existingRecord = existing.firstOrNull()
 
-            // UPDATED: Separate payloads for update vs. insert
-            if (existing.isNotEmpty()) {
-                val existingRecord = existing.first()
+            // 2. Re-verify against the latest database amount in case another donation occurred concurrently
+            if (existingRecord != null && startingAmount < existingRecord.startingAmount) {
+                return@withContext Result.failure(
+                    IllegalArgumentException(
+                        "Starting amount cannot be less than the latest raised amount in database (RM ${String.format(Locale.US, "%.2f", existingRecord.startingAmount)})."
+                    )
+                )
+            }
+
+            if (existingRecord != null) {
                 val updatePayload = UpdateProgress(
                     createdBy = cleanUserId,
                     startingAmount = startingAmount,
@@ -960,10 +984,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             withContext(Dispatchers.Main) {
-                if (startingAmount == 0.0) {
-                    milestonePrefs.edit().remove(getMilestoneKey(ngoId, goalAmount)).apply()
-                }
-
                 qrRaisedAmount = startingAmount
                 qrGoalAmount = goalAmount
                 qrContent = trimmedUrl
@@ -1141,19 +1161,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 // LOAD FUNDRAISING PROGRESS
 // =======================================================
 fun loadFundraisingProgress(
-    ngoId: String = selectedNgo.id
-) {
-    // ===================================================
-    // CHECK SESSION FIRST
-    // ===================================================
-    if (qrLoadedNgoIds.contains(ngoId)) {
-        qrRaisedAmount = qrSessionRaisedAmounts[ngoId] ?: 0.0
-        qrMyDonation = qrSessionMyDonations[ngoId] ?: 0.0
-        qrGoalAmount = qrSessionGoalAmounts[ngoId] ?: 500.0
-        qrContent = qrSessionContents[ngoId] ?: selectedNgo.website
-        qrError = null
-        return
-    }
+    ngoId: String = selectedNgo.id,
+    forceRefresh: Boolean = false
+    ) {
+        if (!forceRefresh && qrLoadedNgoIds.contains(ngoId)) {
+            qrRaisedAmount = qrSessionRaisedAmounts[ngoId] ?: 0.0
+            qrMyDonation = qrSessionMyDonations[ngoId] ?: 0.0
+            qrGoalAmount = qrSessionGoalAmounts[ngoId] ?: 500.0
+            qrContent = qrSessionContents[ngoId] ?: selectedNgo.website
+            qrError = null
+            return
+        }
 
     // ===================================================
     // FIRST TIME OPENING THIS NGO
