@@ -12,4 +12,5 @@ object DbTables {
     const val MILESTONE_AWARDS = "milestone_awards"
     const val AI_CONVERSATIONS = "ai_conversations"
     const val AI_MESSAGES = "ai_messages"
+    const val SOCIAL_POSTS = "social_posts"
 }

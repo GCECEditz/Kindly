@@ -4,7 +4,7 @@ enum class SocialSyncStatus {
     DISABLED,
     IDLE,
     SYNCING,
-    SUCCESS,
+    SYNCED,
     ERROR
 }
 

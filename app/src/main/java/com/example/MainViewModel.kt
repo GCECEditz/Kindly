@@ -1270,104 +1270,6 @@ fun loadFundraisingProgress(
     // Active dropdowns
     var activeProposalNgoId by mutableStateOf<String?>(null)
 
-
-
-    // Budgets State
-
-    // Social Media local storage
-    private val socialPrefs =
-        application.getSharedPreferences(
-            "UniFunderSocialPrefs",
-            Context.MODE_PRIVATE
-        )
-
-    val socialDrafts = mutableStateListOf<SocialDraft>()
-
-    // Social media cloud synchronization state
-    private val _socialSyncState = MutableStateFlow(
-        SocialSyncState(
-            status = SocialSyncStatus.DISABLED
-        )
-    )
-
-    val socialSyncState = _socialSyncState.asStateFlow()
-    private fun getSocialKey(): String {
-        val userId = loggedInEmail.trim().lowercase()
-
-        return if (userId.isBlank()) {
-            "social_drafts_guest"
-        } else {
-            "social_drafts_$userId"
-        }
-    }
-
-    // Save social media drafts locally
-    private fun saveSocialDrafts() {
-        val jsonArray = JSONArray()
-
-        socialDrafts.forEach { draft ->
-            val jsonObject = JSONObject().apply {
-                put("id", draft.id)
-                put("platform", draft.platform)
-                put("text", draft.text)
-                put("isPosted", draft.isPosted)
-                put("ngoId", draft.ngoId)
-                put("ngoName", draft.ngoName)
-                put("posterPath", draft.posterPath)
-                put("createdAt", draft.createdAt)
-                put("updatedAt", draft.updatedAt)
-                put("postedAt", draft.postedAt ?: JSONObject.NULL)
-            }
-
-            jsonArray.put(jsonObject)
-        }
-
-        socialPrefs.edit()
-            .putString(getSocialKey(), jsonArray.toString())
-            .apply()
-    }
-
-    // Load saved social media drafts
-    fun loadSocialDrafts() {
-        socialDrafts.clear()
-
-        val savedDrafts = socialPrefs.getString(
-            getSocialKey(),
-            null
-        )
-
-        if (savedDrafts.isNullOrBlank()) return
-
-        try {
-            val jsonArray = JSONArray(savedDrafts)
-
-            for (i in 0 until jsonArray.length()) {
-                val item = jsonArray.getJSONObject(i)
-
-                socialDrafts.add(
-                    SocialDraft(
-                        id = item.getString("id"),
-                        platform = item.getString("platform"),
-                        text = item.getString("text"),
-                        isPosted = item.optBoolean("isPosted", false),
-                        ngoId = item.optString("ngoId"),
-                        ngoName = item.optString("ngoName"),
-                        posterPath = item.optString("posterPath"),
-                        createdAt = item.optLong("createdAt"),
-                        updatedAt = item.optLong("updatedAt"),
-                        postedAt = if (item.isNull("postedAt")) {
-                            null
-                        } else {
-                            item.getLong("postedAt")
-                        }
-                    )
-                )
-            }
-        } catch (e: Exception) {
-            Log.e("SOCIAL", "Failed to load drafts", e)
-        }
-    }
-
     // Ask AI Chat State ---------------------------------------------------------------------------
     private val _isAiLoading = MutableStateFlow(false)
     private val _chatText = MutableStateFlow<String>("")
@@ -2054,7 +1956,267 @@ fun loadFundraisingProgress(
         }
     }
 
-    // Social Media CRUD Operations
+    @Serializable
+    private data class SocialPostDto(
+        @SerialName("post_id") val postId: String,
+        @SerialName("user_id") val userId: String,
+        @SerialName("ngo_id") val ngoId: String,
+        @SerialName("platform") val platform: String,
+        @SerialName("caption") val caption: String,
+        @SerialName("poster_url") val posterUrl: String? = null,
+        @SerialName("status") val status: String = "draft",
+        @SerialName("created_at") val createdAt: String? = null,
+        @SerialName("updated_at") val updatedAt: String? = null,
+        @SerialName("posted_at") val postedAt: String? = null
+    )
+
+    val socialDrafts = mutableStateListOf<SocialDraft>()
+
+    // Social media cloud synchronization state
+    private val _socialSyncState = MutableStateFlow(
+        SocialSyncState(
+            status = SocialSyncStatus.IDLE
+        )
+    )
+    val socialSyncState = _socialSyncState.asStateFlow()
+
+    private fun epochMillisToIso(millis: Long): String =
+        Instant.ofEpochMilli(millis).toString()
+
+    private fun isoToEpochMillis(iso: String?): Long =
+        try {
+            if (iso.isNullOrBlank()) System.currentTimeMillis()
+            else Instant.parse(iso).toEpochMilli()
+        } catch (_: Exception) {
+            System.currentTimeMillis()
+        }
+
+    // READ: Load all social posts for the current user directly from Supabase
+    fun loadSocialDrafts() {
+        val userId = KindlyUtils.currentUserUid()
+        if (userId.isBlank() || userId == "anonymous_user") {
+            socialDrafts.clear()
+            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.DISABLED)
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+            try {
+                KindlyUtils.ensureUserRow(userId, loggedInDisplayName)
+
+                val remotePosts = SupabaseClient.client.postgrest
+                    .from(DbTables.SOCIAL_POSTS)
+                    .select {
+                        filter {
+                            eq("user_id", userId)
+                        }
+                        order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    }
+                    .decodeList<SocialPostDto>()
+
+                val ngoLookup = ngos.associateBy { it.id }
+
+                val mapped = remotePosts.map { remote ->
+                    val matchedNgo = ngoLookup[remote.ngoId]
+                    SocialDraft(
+                        id = remote.postId,
+                        platform = remote.platform,
+                        text = remote.caption,
+                        isPosted = remote.status.equals("posted", ignoreCase = true),
+                        ngoId = remote.ngoId,
+                        ngoName = matchedNgo?.name ?: selectedNgo.name,
+                        posterPath = remote.posterUrl ?: "",
+                        createdAt = isoToEpochMillis(remote.createdAt),
+                        updatedAt = isoToEpochMillis(remote.updatedAt),
+                        postedAt = remote.postedAt?.let { isoToEpochMillis(it) }
+                    )
+                }
+
+                withContext(Dispatchers.Main) {
+                    socialDrafts.clear()
+                    socialDrafts.addAll(mapped)
+                }
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+            } catch (e: Exception) {
+                Log.e("SOCIAL", "Failed to load posts from Supabase", e)
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+            }
+        }
+    }
+
+    // Helper: Upsert a single draft directly to Supabase
+    private fun upsertSocialPostToSupabase(draft: SocialDraft) {
+        val userId = KindlyUtils.currentUserUid()
+        if (userId.isBlank() || userId == "anonymous_user") {
+            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.DISABLED)
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+            try {
+                KindlyUtils.ensureUserRow(userId, loggedInDisplayName)
+
+                val createdIso = epochMillisToIso(draft.createdAt)
+                val updatedIso = epochMillisToIso(maxOf(draft.updatedAt, draft.createdAt))
+                val postedIso = draft.postedAt?.let { epochMillisToIso(maxOf(it, draft.createdAt)) }
+
+                val payload = SocialPostDto(
+                    postId = draft.id,
+                    userId = userId,
+                    ngoId = draft.ngoId.ifBlank { selectedNgo.id },
+                    platform = draft.platform.ifBlank { "INSTAGRAM" },
+                    caption = draft.text,
+                    posterUrl = draft.posterPath.ifBlank { null },
+                    status = if (draft.isPosted) "posted" else "draft",
+                    createdAt = createdIso,
+                    updatedAt = updatedIso,
+                    postedAt = postedIso
+                )
+
+                SupabaseClient.client.postgrest
+                    .from(DbTables.SOCIAL_POSTS)
+                    .upsert(payload) {
+                    }
+
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+            } catch (e: Exception) {
+                Log.e("SOCIAL", "Failed to upsert post ${draft.id} to Supabase", e)
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+            }
+        }
+    }
+
+    // CREATE: Save a new social media draft directly to Supabase
+    fun createSocialDraft(
+        platform: String,
+        text: String,
+        ngoId: String,
+        ngoName: String,
+        posterPath: String = ""
+    ): SocialDraft {
+        val draft = SocialDraft(
+            platform = platform,
+            text = text,
+            ngoId = ngoId,
+            ngoName = ngoName,
+            posterPath = posterPath,
+            isPosted = false
+        )
+
+        socialDrafts.add(0, draft)
+        upsertSocialPostToSupabase(draft)
+
+        return draft
+    }
+
+    // Compatibility with existing SocialMediaScreen
+    fun createSocialPost(platform: String, text: String) {
+        createSocialDraft(
+            platform = platform,
+            text = text,
+            ngoId = selectedNgo.id,
+            ngoName = selectedNgo.name
+        )
+    }
+
+    // READ: Retrieve an individual draft from active state
+    fun getSocialDraft(id: String): SocialDraft? {
+        return socialDrafts.find { it.id == id }
+    }
+
+    // UPDATE: Edit caption and platform in Supabase
+    fun updateSocialDraft(
+        id: String,
+        platform: String,
+        text: String
+    ) {
+        val index = socialDrafts.indexOfFirst { it.id == id }
+        if (index != -1) {
+            val updated = socialDrafts[index].copy(
+                platform = platform,
+                text = text,
+                updatedAt = System.currentTimeMillis()
+            )
+            socialDrafts[index] = updated
+            upsertSocialPostToSupabase(updated)
+        }
+    }
+
+    // UPDATE: Mark a draft as posted in Supabase
+    fun markSocialDraftAsPosted(id: String) {
+        val index = socialDrafts.indexOfFirst { it.id == id }
+        if (index != -1) {
+            val draft = socialDrafts[index]
+            if (draft.isPosted) return
+
+            val now = System.currentTimeMillis()
+            val updated = draft.copy(
+                isPosted = true,
+                updatedAt = now,
+                postedAt = now
+            )
+            socialDrafts[index] = updated
+            upsertSocialPostToSupabase(updated)
+
+            addFeedNotification(
+                message = "SHARED A POST ON ${draft.platform.uppercase()}",
+                eventType = NotificationEventType.SOCIAL_MEDIA
+            )
+        }
+    }
+
+    // DELETE: Remove draft from Supabase and delete its local poster file
+    fun deleteSocialDraft(id: String): Boolean {
+        val draft = getSocialDraft(id) ?: return false
+
+        if (draft.posterPath.isNotBlank()) {
+            try {
+                val folder = File(
+                    getApplication<Application>().filesDir,
+                    "social_posters"
+                ).canonicalFile
+
+                val poster = File(draft.posterPath).canonicalFile
+
+                if (poster.parentFile == folder && poster.exists()) {
+                    poster.delete()
+                }
+            } catch (e: Exception) {
+                Log.e("SOCIAL", "Failed to delete poster file", e)
+            }
+        }
+
+        socialDrafts.removeAll { it.id == id }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+            try {
+                SupabaseClient.client.postgrest
+                    .from(DbTables.SOCIAL_POSTS)
+                    .delete {
+                        filter {
+                            eq("post_id", id)
+                        }
+                    }
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+            } catch (e: Exception) {
+                Log.e("SOCIAL", "Failed to delete post $id from Supabase", e)
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+            }
+        }
+
+        addFeedNotification(
+            message = "SOCIAL POST DELETED\n" +
+                    "${draft.platform} post for ${draft.ngoName} " +
+                    "has been deleted.",
+            eventType = NotificationEventType.SOCIAL_MEDIA
+        )
+
+        return true
+    }
+
     // Save fundraising poster permanently
     fun saveSocialPoster(bitmap: Bitmap): String? {
         var posterFile: File? = null
@@ -2087,150 +2249,12 @@ fun loadFundraisingProgress(
             }
 
             file.absolutePath
-
         } catch (e: Exception) {
             posterFile?.delete()
             Log.e("SOCIAL", "Failed to save poster", e)
             null
         }
     }
-    // CREATE: Save a new social media draft
-    fun createSocialDraft(
-        platform: String,
-        text: String,
-        ngoId: String,
-        ngoName: String,
-        posterPath: String = ""
-    ): SocialDraft {
-        val draft = SocialDraft(
-            platform = platform,
-            text = text,
-            ngoId = ngoId,
-            ngoName = ngoName,
-            posterPath = posterPath,
-            isPosted = false
-        )
-
-        socialDrafts.add(0, draft)
-        saveSocialDrafts()
-
-        return draft
-    }
-
-    // Compatibility with existing SocialMediaScreen
-    fun createSocialPost(platform: String, text: String) {
-        createSocialDraft(
-            platform = platform,
-            text = text,
-            ngoId = selectedNgo.id,
-            ngoName = selectedNgo.name
-        )
-    }
-
-    // READ: Retrieve an individual draft
-    fun getSocialDraft(id: String): SocialDraft? {
-        return socialDrafts.find {
-            it.id == id
-        }
-    }
-
-    // UPDATE: Edit caption and platform
-    fun updateSocialDraft(
-        id: String,
-        platform: String,
-        text: String
-    ) {
-        val index = socialDrafts.indexOfFirst {
-            it.id == id
-        }
-
-        if (index != -1) {
-            socialDrafts[index] =
-                socialDrafts[index].copy(
-                    platform = platform,
-                    text = text,
-                    updatedAt = System.currentTimeMillis()
-                )
-
-            saveSocialDrafts()
-        }
-    }
-
-    // UPDATE: Mark a draft as posted
-    fun markSocialDraftAsPosted(id: String) {
-        val index = socialDrafts.indexOfFirst {
-            it.id == id
-        }
-
-        if (index != -1) {
-            val draft = socialDrafts[index]
-
-            if (draft.isPosted) return
-
-            val now = System.currentTimeMillis()
-
-            socialDrafts[index] = draft.copy(
-                isPosted = true,
-                updatedAt = now,
-                postedAt = now
-            )
-
-            saveSocialDrafts()
-
-            addFeedNotification(
-                message = "SHARED A POST ON ${draft.platform.uppercase()}",
-                eventType = NotificationEventType.SOCIAL_MEDIA
-            )
-        }
-    }
-
-    // DELETE: Remove draft and associated poster
-    fun deleteSocialDraft(id: String): Boolean {
-        val draft = getSocialDraft(id) ?: return false
-
-        if (draft.posterPath.isNotBlank()) {
-            try {
-                val folder = File(
-                    getApplication<Application>().filesDir,
-                    "social_posters"
-                ).canonicalFile
-
-                val poster = File(
-                    draft.posterPath
-                ).canonicalFile
-
-                if (poster.parentFile != folder) {
-                    return false
-                }
-
-                if (poster.exists() && !poster.delete()) {
-                    return false
-                }
-
-            } catch (e: Exception) {
-                Log.e("SOCIAL", "Failed to delete poster", e)
-                return false
-            }
-        }
-
-        socialDrafts.removeAll {
-            it.id == id
-        }
-
-        saveSocialDrafts()
-
-        // Generate notification after successful deletion
-        addFeedNotification(
-            message = "SOCIAL POST DELETED\n" +
-                    "${draft.platform} post for ${draft.ngoName} " +
-                    "has been deleted.",
-            eventType = NotificationEventType.SOCIAL_MEDIA
-        )
-
-        return true
-    }
-
-
 
     // --- Supabase CRUD Operations ---
 
