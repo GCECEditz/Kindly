@@ -631,23 +631,23 @@ fun RealDonationHistoryCard(
 
                                     if (BuildConfig.DEBUG && statusUpper == Statuses.Donation.CONFIRMED.uppercase()) {
                                         DropdownMenuItem(
-                                            text = { Text("MARK REFUNDED (TEST)", color = Color.Red) },
+                                            text = { Text("MARK REFUNDED", color = Color.Red) },
                                             onClick = {
                                                 showMenu = false
                                                 scope.launch {
                                                     DonationRepository.updateDonationStatus(donation.donationId, Statuses.Donation.REFUNDED)
-                                                    Toast.makeText(context, "Marked REFUNDED (test) — excluded from totals", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Marked REFUNDED — excluded from totals", Toast.LENGTH_SHORT).show()
                                                     onStatusUpdated()
                                                 }
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("MARK VOIDED (TEST)", color = Color.Red) },
+                                            text = { Text("MARK VOIDED", color = Color.Red) },
                                             onClick = {
                                                 showMenu = false
                                                 scope.launch {
                                                     DonationRepository.updateDonationStatus(donation.donationId, Statuses.Donation.VOIDED)
-                                                    Toast.makeText(context, "Marked VOIDED (test) — excluded from totals", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Marked VOIDED — excluded from totals", Toast.LENGTH_SHORT).show()
                                                     onStatusUpdated()
                                                 }
                                             }
