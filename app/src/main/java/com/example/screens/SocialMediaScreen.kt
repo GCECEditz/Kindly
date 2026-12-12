@@ -73,6 +73,7 @@ fun SocialMediaScreen(
         }
 
     var savedTab by remember(vm.selectedNgo.id) { mutableStateOf(false) }
+    var postFilter by remember(vm.selectedNgo.id, vm.loggedInEmail) { mutableStateOf("All") }
 
     var showCreateDialog by remember {
         mutableStateOf(false)
@@ -103,6 +104,11 @@ fun SocialMediaScreen(
     val campaignPosts = vm.socialDrafts
         .filter { it.ngoId == vm.selectedNgo.id }
         .sortedByDescending { it.createdAt }
+    val visiblePosts = when (postFilter) {
+        "Drafts" -> campaignPosts.filter { !it.isPosted }
+        "Posted" -> campaignPosts.filter { it.isPosted }
+        else -> campaignPosts
+    }
 
 
     // ==========================================
@@ -291,6 +297,7 @@ fun SocialMediaScreen(
                                 posterPath = posterPath
                             )
 
+                            postFilter = "All"
                             savedTab = true
                             showCreateDialog = false
                             previewPoster = null
@@ -448,19 +455,45 @@ fun SocialMediaScreen(
                         Text("Newest first", fontSize = 11.sp, color = Color(0xFF596763))
                     }
                 }
-                if (campaignPosts.isEmpty()) {
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, KindlyMist), shape = RoundedCornerShape(14.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("No saved posts yet", fontWeight = FontWeight.Bold, color = KindlyInk)
-                                Text("Create your first fundraising post.", fontSize = 13.sp, color = Color(0xFF596763))
-                                TextButton(onClick = { savedTab = false }) { Text("Create post", color = KindlyCoral) }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "All" to campaignPosts.size,
+                            "Drafts" to campaignPosts.count { !it.isPosted },
+                            "Posted" to campaignPosts.count { it.isPosted }
+                        ).forEach { (filter, count) ->
+                            val selected = postFilter == filter
+                            OutlinedButton(
+                                onClick = { postFilter = filter },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                                border = BorderStroke(1.dp, if (selected) KindlyInk else KindlyMist),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) KindlyInk else Color.White,
+                                    contentColor = if (selected) Color.White else KindlyInk
+                                )
+                            ) {
+                                Text("$filter ($count)", fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
                 }
-                items(campaignPosts, key = { it.id }) { draft ->
+                if (visiblePosts.isEmpty()) {
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = Color.White),
+                            border = BorderStroke(1.dp, KindlyMist), shape = RoundedCornerShape(14.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (campaignPosts.isEmpty()) "No saved posts yet" else "No ${postFilter.lowercase()} posts", fontWeight = FontWeight.Bold, color = KindlyInk)
+                                Text(if (campaignPosts.isEmpty()) "Create your first fundraising post." else "Try another filter.", fontSize = 13.sp, color = Color(0xFF596763))
+                                TextButton(onClick = {
+                                    if (campaignPosts.isEmpty()) savedTab = false else postFilter = "All"
+                                }) { Text(if (campaignPosts.isEmpty()) "Create post" else "Show all posts", color = KindlyCoral) }
+                            }
+                        }
+                    }
+                }
+                items(visiblePosts, key = { it.id }) { draft ->
                     SocialDraftCard(vm, draft, platforms)
                 }
             }
