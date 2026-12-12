@@ -551,6 +551,10 @@ fun ProposalsScreen(
                                     target.proposal.title,
                                     "PROPOSAL"
                                 )
+                                vm.addFeedNotification(
+                                    "PROPOSAL DELETED: ${target.proposal.title}\n" +
+                                            "NGO: ${target.ngoName}"
+                                )
                                 Toast.makeText(context, "Proposal deleted", Toast.LENGTH_SHORT).show()
                                 loadProposals()
                             } else {

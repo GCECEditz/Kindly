@@ -1418,59 +1418,117 @@ fun loadFundraisingProgress(
     suspend fun deleteBudget(id: String) = withContext(Dispatchers.IO) {
         val b = _budgets.value.find { it.id == id }
         val cleanEmail = KindlyUtils.currentUserUid()
-        if (b != null && cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
+
+        if (b != null &&
+            cleanEmail.isNotBlank() &&
+            cleanEmail != "anonymous_user"
+        ) {
             try {
-                SupabaseClient.client.postgrest.from(DbTables.BUDGETS).delete {
-                    filter {
-                        eq("budget_id", id)
-                        eq("user_id", cleanEmail)
+                SupabaseClient.client.postgrest
+                    .from(DbTables.BUDGETS).delete {
+                        filter {
+                            eq("budget_id", id)
+                            eq("user_id", cleanEmail)
+                        }
                     }
-                }
             } catch (e: Exception) {
-                Log.e("KindlyDB", "Error deleting from ${DbTables.BUDGETS}: ${e.message}", e)
+                Log.e(
+                    "KindlyDB",
+                    "Error deleting from ${DbTables.BUDGETS}: ${e.message}",
+                    e
+                )
+                return@withContext
             }
-            
-            _budgets.update { budgets -> budgets - b}
-            addFeedNotification(
-                "DELETED BUDGET: ${b.name}"
+
+            withContext(Dispatchers.Main) {
+                _budgets.update { budgets -> budgets - b }
+
+                addFeedNotification(
+                    "DELETED BUDGET: ${b.name}"
+                )
+            }
+
+            KindlyUtils.logActivity(
+                cleanEmail,
+                "BUDGET_DELETED",
+                b.name,
+                "BUDGET"
             )
-            KindlyUtils.logActivity(cleanEmail, "BUDGET_DELETED", b.name, "BUDGET")
         }
     }
 
-    suspend fun renameBudget(id: String, newName: String, newDetails: String) = withContext(Dispatchers.IO) {
-        val idx = _budgets.value.indexOfFirst { it.id == id }
+    suspend fun renameBudget(
+        id: String,
+        newName: String,
+        newDetails: String
+    ) = withContext(Dispatchers.IO) {
+
+        val old = _budgets.value.find { it.id == id }
         val cleanEmail = KindlyUtils.currentUserUid()
-        if (idx != -1 && cleanEmail.isNotBlank() && cleanEmail != "anonymous_user") {
-            val old = _budgets.value[idx]
+
+        if (old != null &&
+            cleanEmail.isNotBlank() &&
+            cleanEmail != "anonymous_user"
+        ) {
             val nowStr = Instant.now().toString()
+
             try {
                 @Serializable
                 data class BudgetUpdatePayload(
                     val name: String,
                     val description: String?,
-                    @SerialName("updated_at") val updatedAt: String
+                    @SerialName("updated_at")
+                    val updatedAt: String
                 )
+
                 val payload = BudgetUpdatePayload(
                     name = newName,
                     description = newDetails.ifBlank { null },
                     updatedAt = nowStr
                 )
-                SupabaseClient.client.postgrest.from(DbTables.BUDGETS).update(payload) {
-                    filter {
-                        eq("budget_id", id)
-                        eq("user_id", cleanEmail)
+
+                SupabaseClient.client.postgrest
+                    .from(DbTables.BUDGETS).update(payload) {
+                        filter {
+                            eq("budget_id", id)
+                            eq("user_id", cleanEmail)
+                        }
                     }
-                }
+
             } catch (e: Exception) {
-                Log.e("KindlyDB", "Error updating ${DbTables.BUDGETS}: ${e.message}", e)
+                Log.e(
+                    "KindlyDB",
+                    "Error updating ${DbTables.BUDGETS}: ${e.message}",
+                    e
+                )
+                return@withContext
             }
 
-            _budgets.update {it.toMutableList().apply{ this[idx] = old.copy(name = newName.uppercase(), details = newDetails) }}
-            addFeedNotification(
-                "RENAMED BUDGET: ${old.name} TO ${newName.uppercase()}"
+            withContext(Dispatchers.Main) {
+                _budgets.update { budgets ->
+                    budgets.map { budget ->
+                        if (budget.id == id) {
+                            budget.copy(
+                                name = newName.uppercase(),
+                                details = newDetails
+                            )
+                        } else {
+                            budget
+                        }
+                    }
+                }
+
+                addFeedNotification(
+                    "RENAMED BUDGET: ${old.name} TO ${newName.uppercase()}"
+                )
+            }
+
+            KindlyUtils.logActivity(
+                cleanEmail,
+                "BUDGET_RENAMED",
+                "${old.name} TO ${newName.uppercase()}",
+                "BUDGET"
             )
-            KindlyUtils.logActivity(cleanEmail, "BUDGET_RENAMED", "${old.name} TO ${newName.uppercase()}", "BUDGET")
         }
     }
 
@@ -2064,6 +2122,14 @@ fun loadFundraisingProgress(
         }
 
         saveSocialDrafts()
+
+        // Generate notification after successful deletion
+        addFeedNotification(
+            "SOCIAL POST DELETED\n" +
+                    "${draft.platform} post for ${draft.ngoName} " +
+                    "has been deleted."
+        )
+
         return true
     }
 

@@ -340,12 +340,23 @@ fun BudgetScreen(
                         Button(
                             onClick = {
                                 if (renameName.isNotBlank()) {
+
+                                    val budgetId = selectedBudget.id
+                                    val updatedName = renameName.trim()
+                                    val updatedDetails = renameDetails
+
                                     scope.launch {
-                                        vm.renameBudget(selectedBudget.id, renameName, renameDetails)
-                                        vm.fetchUserBudgetsFromSupabase() //refresh list
+
+                                        vm.renameBudget(
+                                            budgetId,
+                                            updatedName,
+                                            updatedDetails
+                                        )
+
+                                        vm.fetchUserBudgetsFromSupabase()
+
+                                        reset_rename_vars(vm)
                                     }
-                                    reset_rename_vars(vm)
-                                    Toast.makeText(context, rename_toast, Toast.LENGTH_SHORT).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = KindlyTeal)
@@ -377,11 +388,17 @@ fun BudgetScreen(
                     confirmButton = {
                         Button(
                             onClick = {
+
+                                val budgetId = budget.id
+
                                 scope.launch {
-                                    vm.deleteBudget(budget.id)
-                                    vm.fetchUserBudgetsFromSupabase() //refresh list
+
+                                    vm.deleteBudget(budgetId)
+
+                                    vm.fetchUserBudgetsFromSupabase()
+
+                                    reset_delete_vars(vm)
                                 }
-                                reset_delete_vars(vm)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                         ) {
