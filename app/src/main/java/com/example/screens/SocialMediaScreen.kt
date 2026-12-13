@@ -1109,6 +1109,15 @@ private fun SocialDraftCard(
                             editedText = it
                         },
                         label = { Text("Caption", color = KindlyInk) },
+                        isError = editedText.isBlank(),
+                        supportingText = {
+                            if (editedText.isBlank()) {
+                                Text(
+                                    text = "Caption cannot be left blank.",
+                                    color = Color(0xFFBA1A1A)
+                                )
+                            }
+                        },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = KindlyInk, unfocusedTextColor = KindlyInk,
                             focusedBorderColor = KindlyCoral, unfocusedBorderColor = KindlyMist,
@@ -1122,8 +1131,10 @@ private fun SocialDraftCard(
             },
             confirmButton = {
                 TextButton(
-                    enabled = editedText.isNotBlank(),
                     onClick = {
+                        if (editedText.isBlank()) {
+                            return@TextButton
+                        }
                         vm.updateSocialDraft(
                             id = draft.id,
                             platform = editedPlatform,
