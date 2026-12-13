@@ -723,24 +723,38 @@ fun QrCodeScreen(
                 // MILESTONE BADGES
                 // ==================================================
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val milestones = listOf(25, 50, 75, 100)
                     milestones.forEach { m ->
                         val achieved = (progressPercent * 100) >= m
+                        val badgeColor = if (achieved) Color.White else KindlyInk
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (achieved) KindlyTeal else KindlyMist.copy(alpha = 0.3f),
-                            modifier = Modifier.padding(4.dp)
+                            modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                         ) {
-                            Text(
-                                text = "$m% Badge",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (achieved) Color.White else KindlyInk
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "$m%",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Badge",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }

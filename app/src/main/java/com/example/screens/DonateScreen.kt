@@ -663,7 +663,8 @@ fun DonateScreen(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 56.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isProcessing) {
@@ -673,7 +674,9 @@ fun DonateScreen(
                                 text = "SAVE CHANGES",
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                textAlign = TextAlign.Center,
                                 color = Color.White
                             )
                         }
@@ -726,7 +729,8 @@ fun DonateScreen(
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 56.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isProcessing) {
@@ -737,6 +741,8 @@ fun DonateScreen(
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                textAlign = TextAlign.Center,
                                 color = KindlyInk
                             )
                         }
@@ -785,7 +791,8 @@ fun DonateScreen(
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 56.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isProcessing) {
@@ -796,6 +803,8 @@ fun DonateScreen(
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                textAlign = TextAlign.Center,
                                 color = KindlyInk
                             )
                         }
@@ -842,17 +851,20 @@ fun DonateScreen(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 56.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         if (isProcessing) {
                             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
                         } else {
                             Text(
-                                text = "PROCEED TO PAYMENT",
+                                text = "PROCEED TO\nPAYMENT",
                                 fontFamily = GoogleSans,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                textAlign = TextAlign.Center,
                                 color = Color.White
                             )
                         }
