@@ -1,6 +1,7 @@
 package com.example
 
 import android.util.Log
+import io.github.jan.supabase.gotrue.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 
@@ -17,6 +18,7 @@ object SupabaseClient {
         supabaseUrl = SUPABASE_URL,
         supabaseKey = SUPABASE_ANON_KEY
     ) {
+        install(Auth)
         install(Postgrest)
     }
 }

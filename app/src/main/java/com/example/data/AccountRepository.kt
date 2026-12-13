@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.util.Log
+import io.github.jan.supabase.gotrue.auth
+import io.github.jan.supabase.gotrue.providers.builtin.Email
 import com.example.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,10 @@ object AccountRepository {
                 return@withContext AuthResult(false, "An account with this email already exists. Please sign in.")
             }
 
+            SupabaseClient.client.auth.signUpWith(Email) {
+                this.email = cleanEmail
+                this.password = password
+            }
             val newUser = UserRecord(
                 userId = cleanEmail,
                 displayName = trimmedName,
@@ -77,7 +83,8 @@ object AccountRepository {
             )
 
             SupabaseClient.client.postgrest.from(DbTables.USERS).insert(newUser)
-            AuthResult(true, fullName = trimmedName, role = role)
+            // With email confirmation enabled, sign in after confirming the email.
+            AuthResult(false, "Account created. Confirm your email, then sign in.")
         } catch (e: Exception) {
             Log.e(TAG, "Error inserting into ${DbTables.USERS}: ${e.message}", e)
             AuthResult(false, "Registration failed — please try again.")
@@ -109,6 +116,11 @@ object AccountRepository {
             val row = rows.firstOrNull()
                 ?: return@withContext AuthResult(false, "No Kindly account found for this email. Create one first.")
 
+            SupabaseClient.client.auth.signInWith(Email) {
+                this.email = cleanEmail
+                this.password = password
+            }
+            check(SupabaseClient.client.auth.currentSessionOrNull()?.user?.email?.lowercase() == cleanEmail)
             AuthResult(true, fullName = row.displayName, role = "DONOR")
         } catch (e: Exception) {
             Log.e(TAG, "Error selecting from ${DbTables.USERS}: ${e.message}", e)

@@ -4,6 +4,9 @@ import android.util.Log
 import com.example.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -85,7 +88,6 @@ object KindlyUtils {
             return@withContext false
         }
         try {
-            ensureUserRow(cleanUserId)
             val record = NotificationRecord(
                 notificationId = notificationId,
                 userId = cleanUserId,
@@ -93,8 +95,11 @@ object KindlyUtils {
                 eventText = "$title: $message",
                 createdAt = Instant.now().toString()
             )
-            SupabaseClient.client.postgrest.from(DbTables.NOTIFICATIONS).insert(record)
+            KindlyModuleGateway.call(cleanUserId, "notification_create",
+                KindlyModuleGateway.json.encodeToJsonElement(record).jsonObject)
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("KindlyDB", "Error inserting notification into ${DbTables.NOTIFICATIONS}: ${e.message}", e)
             false
