@@ -1,6 +1,18 @@
 package com.example
 
 import com.example.data.NotificationEventType
+import com.example.data.KindlyModuleGateway
+import com.example.data.NotificationRecord
+import io.github.jan.supabase.gotrue.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.decodeFromString
+import android.widget.Toast
 import com.example.data.SocialSyncState
 import com.example.data.SocialSyncStatus
 import android.app.Application
@@ -102,76 +114,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Save notifications locally
-    private fun saveFeedItems() {
-        val jsonArray = JSONArray()
+    private val posterPrefs = application.getSharedPreferences("KindlyModulePosters", Context.MODE_PRIVATE)
+    private val notificationMutex = Mutex()
+    private val socialMutex = Mutex()
 
-        feedItems.forEach { notification ->
-            val jsonObject = JSONObject().apply {
-                put("id", notification.id)
-                put("message", notification.message)
-                put("timestamp", notification.timestamp)
-                put("isRead", notification.isRead)
-                put("eventType", notification.eventType)
-            }
-
-            jsonArray.put(jsonObject)
-        }
-
-        feedPrefs.edit()
-            .putString(getFeedKey(), jsonArray.toString())
-            .apply()
+    private fun databaseError(e: Exception) {
+        Log.e("KindlyDB", "Module synchronization failed", e)
+        Toast.makeText(getApplication<Application>(), "KindlyDB sync failed. Please sign in or try again.", Toast.LENGTH_SHORT).show()
     }
 
-    // Display saved notifications
-    private fun loadFeedItems() {
-        feedItems.clear()
-
-        val savedFeed = feedPrefs.getString(
-            getFeedKey(),
-            null
-        )
-
-        if (savedFeed.isNullOrBlank()) return
-
-        try {
-            val jsonArray = JSONArray(savedFeed)
-
-            for (i in 0 until jsonArray.length()) {
-                val item = jsonArray.get(i)
-
-                if (item is JSONObject) {
-                    feedItems.add(
-                        NotificationItem(
-                            id = item.optString(
-                                "id",
-                                UUID.randomUUID().toString()
-                            ),
-                            message = item.getString("message"),
-                            timestamp = item.optLong("timestamp", 0L),
-                            isRead = item.optBoolean("isRead", false),
-                            eventType = item.optString(
-                                "eventType",
-                                NotificationEventType.GENERAL
-                            )
-                        )
-                    )
-                } else if (item is String) {
-                    feedItems.add(
-                        NotificationItem(
-                            message = item,
-                            timestamp = 0L
-                        )
-                    )
-                }
+    private fun notificationTask(action: suspend (String) -> Unit) {
+        val owner = loggedInEmail.trim().lowercase()
+        if (owner.isBlank()) return
+        viewModelScope.launch {
+            notificationMutex.withLock {
+                if (!isLoggedIn || loggedInEmail != owner) return@withLock
+                try { action(owner) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { databaseError(e) }
             }
-
-            saveFeedItems()
-
-        } catch (e: Exception) {
-            Log.e("FEED", "Failed to load saved feed", e)
         }
     }
+
+    private suspend fun refreshNotifications(owner: String) {
+        val rows = KindlyModuleGateway.json.decodeFromString<List<NotificationRecord>>(
+            KindlyModuleGateway.call(owner, "notification_list"))
+        if (isLoggedIn && loggedInEmail == owner) {
+            feedItems.clear()
+            feedItems.addAll(rows.map { row ->
+                NotificationItem(id = row.notificationId, message = row.eventText,
+                    timestamp = isoToEpochMillis(row.createdAt), isRead = row.isRead, eventType = row.type)
+            })
+        }
+    }
+
+    private fun loadFeedItems() = notificationTask { refreshNotifications(it) }
+
     // Detect newly reached fundraising milestones
     fun checkFundraisingMilestone(
         ngoId: String,
@@ -279,61 +257,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
-    // Create notification automatically
+    // Central notification entry point for every module.
     fun addFeedNotification(
         message: String,
         eventType: String = NotificationEventType.GENERAL,
         notificationId: String = UUID.randomUUID().toString()
     ) {
-        if (message.isBlank()) return
-
-        if (!NotificationEventType.isValid(eventType)) return
-
-        if (feedItems.any { it.id == notificationId }) return
-
-        val notification = NotificationItem(
-            id = notificationId,
-            message = message,
-            timestamp = System.currentTimeMillis(),
-            isRead = false,
-            eventType = eventType
-        )
-
-        feedItems.add(0, notification)
-
-        saveFeedItems()
-    }
-
-    // Update read or unread status
-    fun toggleNotificationRead(id: String) {
-        val index = feedItems.indexOfFirst {
-            it.id == id
-        }
-
-        if (index != -1) {
-            val notification = feedItems[index]
-
-            feedItems[index] = notification.copy(
-                isRead = !notification.isRead
-            )
-
-            saveFeedItems()
+        if (message.isBlank() || !NotificationEventType.isValid(eventType)) return
+        notificationTask { owner ->
+            val record = NotificationRecord(notificationId, owner, eventType, message,
+                createdAt = Instant.now().toString())
+            KindlyModuleGateway.call(owner, "notification_create",
+                KindlyModuleGateway.json.encodeToJsonElement(record).jsonObject)
+            refreshNotifications(owner)
         }
     }
 
-    // Delete individual notification
-    fun deleteNotification(id: String) {
-        feedItems.removeAll {
-            it.id == id
-        }
-
-        saveFeedItems()
+    fun toggleNotificationRead(id: String) = notificationTask { owner ->
+        val item = feedItems.firstOrNull { it.id == id } ?: return@notificationTask
+        KindlyModuleGateway.call(owner, "notification_read", buildJsonObject {
+            put("notification_id", id); put("is_read", !item.isRead)
+        })
+        refreshNotifications(owner)
     }
 
-    // Clear all notifications
-    fun clearAllNotifications() {
-        feedItems.clear()
-        saveFeedItems()
+    fun deleteNotification(id: String) = notificationTask { owner ->
+        KindlyModuleGateway.call(owner, "notification_delete", buildJsonObject { put("notification_id", id) })
+        refreshNotifications(owner)
+    }
+
+    fun clearAllNotifications() = notificationTask { owner ->
+        KindlyModuleGateway.call(owner, "notification_clear")
+        refreshNotifications(owner)
     }
 
     // Count unread notifications
@@ -347,6 +302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateTo(screen: Screen) {
         if (_backStack.lastOrNull() != screen) {
             _backStack.add(screen)
+            if (isLoggedIn && KindlyModuleGateway.isActive(loggedInEmail)) loadFeedItems()
         }
     }
 
@@ -382,13 +338,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         KindlyUtils.currentEmail = cleanEmail
 
-        loadFeedItems()
-        loadSocialDrafts()
+        if (KindlyModuleGateway.isActive(cleanEmail)) {
+            loadFeedItems()
+            loadSocialDrafts()
+        } else {
+            feedItems.clear()
+            socialDrafts.clear()
+        }
 
         navigateTo(Screen.Home)
     }
 
     fun handleGoogleSignIn(email: String) {
+        KindlyModuleGateway.deactivate()
         Log.d("MainViewModel", "Handling Google Sign-In for: $email")
         authError = null
         isAuthLoading = true
@@ -421,6 +383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = AccountRepository.signIn(email, password)
             if (result.success) {
+                KindlyModuleGateway.activate(email)
                 completeSignIn(email.trim().lowercase(), result.fullName ?: email.trim().lowercase().substringBefore("@"))
             } else {
                 authError = result.error
@@ -430,6 +393,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        KindlyModuleGateway.deactivate()
+        viewModelScope.launch { try { SupabaseClient.client.auth.signOut() } catch (e: Exception) { Log.w("KindlyDB", "Sign-out failed", e) } }
         feedItems.clear()
         socialDrafts.clear()
 
@@ -448,18 +413,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadLoginState() {
-        isLoggedIn = prefs.getBoolean(KEY_LOGGED_IN, false)
-        loggedInEmail = (prefs.getString(KEY_EMAIL, "") ?: "").trim().lowercase()
-        loggedInDisplayName = prefs.getString(KEY_DISPLAY_NAME, "") ?: ""
-
-        if (isLoggedIn && loggedInEmail.isNotBlank()) {
-            KindlyUtils.currentEmail = loggedInEmail
-            viewModelScope.launch {
-                AccountRepository.ensureGoogleUserRow(loggedInEmail, loggedInDisplayName)
-            }
-            _backStack.clear()
-            _backStack.add(Screen.Home)
-        }
+        // Legacy saved email is not a verified session. Sign in normally after a cold start.
+        KindlyModuleGateway.deactivate()
+        isLoggedIn = false
+        loggedInEmail = ""
+        loggedInDisplayName = ""
+        KindlyUtils.currentEmail = ""
+        prefs.edit().remove(KEY_LOGGED_IN).remove(KEY_EMAIL).remove(KEY_DISPLAY_NAME).apply()
     }
 
     val userInitials: String
@@ -844,7 +804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val donationMessage =
                     "${com.example.data.KindlyUtils.formatRm(donationAmount)} DONATED TO ${ngoName.uppercase()}"
 
-                addFeedNotification(donationMessage)
+                addFeedNotification(donationMessage, NotificationEventType.DONATION, notificationId)
 
                 // Single clean refresh bypassing the session cache
                 qrLoadedNgoIds.remove(ngoId)
@@ -1158,11 +1118,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
     }
-// LOAD FUNDRAISING PROGRESS
+    // LOAD FUNDRAISING PROGRESS
 // =======================================================
-fun loadFundraisingProgress(
-    ngoId: String = selectedNgo.id,
-    forceRefresh: Boolean = false
+    fun loadFundraisingProgress(
+        ngoId: String = selectedNgo.id,
+        forceRefresh: Boolean = false
     ) {
         if (!forceRefresh && qrLoadedNgoIds.contains(ngoId)) {
             qrRaisedAmount = qrSessionRaisedAmounts[ngoId] ?: 0.0
@@ -1173,97 +1133,97 @@ fun loadFundraisingProgress(
             return
         }
 
-    // ===================================================
-    // FIRST TIME OPENING THIS NGO
-    // LOAD SUPABASE / DEFAULT DATA
-    // ===================================================
-    viewModelScope.launch {
-        qrIsLoading = true
-        qrError = null
+        // ===================================================
+        // FIRST TIME OPENING THIS NGO
+        // LOAD SUPABASE / DEFAULT DATA
+        // ===================================================
+        viewModelScope.launch {
+            qrIsLoading = true
+            qrError = null
 
-        try {
-            // Fetch ONLY the latest active campaign row for this NGO
-            val activeCampaign = withContext(Dispatchers.IO) {
-                SupabaseClient.client
-                    .postgrest.from(DbTables.FUNDRAISING_PROGRESS)
-                    .select {
-                        filter {
-                            eq("ngo_id", ngoId)
+            try {
+                // Fetch ONLY the latest active campaign row for this NGO
+                val activeCampaign = withContext(Dispatchers.IO) {
+                    SupabaseClient.client
+                        .postgrest.from(DbTables.FUNDRAISING_PROGRESS)
+                        .select {
+                            filter {
+                                eq("ngo_id", ngoId)
+                            }
+                            order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                            limit(1)
                         }
-                        order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
-                        limit(1)
-                    }
-                    .decodeList<FundraisingProgress>()
-                    .firstOrNull()
-            }
+                        .decodeList<FundraisingProgress>()
+                        .firstOrNull()
+                }
 
-            if (activeCampaign == null) {
+                if (activeCampaign == null) {
+                    qrRaisedAmount = 0.0
+                    qrGoalAmount = 500.0
+                    qrContent = selectedNgo.website
+                    qrMyDonation = 0.0
+                    qrError = "No campaign progress record found. Please configure campaign details."
+                } else {
+                    qrRaisedAmount = activeCampaign.raised_amount
+                    qrGoalAmount = if (activeCampaign.goal_amount > 0.0) activeCampaign.goal_amount else 500.0
+                    qrContent = activeCampaign.qr_content.ifBlank { selectedNgo.website }
+
+                    // Calculate user's personal donations strictly within this active campaign's timeframe
+                    val currentUserId = loggedInEmail.trim().lowercase()
+                    qrMyDonation = if (currentUserId.isBlank()) {
+                        0.0
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            val campaignStart = activeCampaign.createdAt
+                            val myDonations = SupabaseClient.client
+                                .postgrest.from(DbTables.DONATIONS)
+                                .select {
+                                    filter {
+                                        eq("ngo_id", ngoId)
+                                        eq("donor_id", currentUserId)
+                                        eq("status", Statuses.Donation.CONFIRMED)
+                                        // Only count donations made since this campaign started
+                                        if (!campaignStart.isNullOrBlank()) {
+                                            gte("created_at", campaignStart)
+                                        }
+                                    }
+                                }
+                                .decodeList<Donation>()
+
+                            myDonations.sumOf { it.amount }
+                        }
+                    }
+                }
+
+                // ===================================================
+                // SAVE INITIAL RESULT INTO SESSION
+                // ===================================================
+                qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
+                qrSessionMyDonations[ngoId] = qrMyDonation
+                qrSessionGoalAmounts[ngoId] = qrGoalAmount
+                qrSessionContents[ngoId] = qrContent
+                qrLoadedNgoIds.add(ngoId)
+
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Failed to load fundraising progress", e)
+
                 qrRaisedAmount = 0.0
                 qrGoalAmount = 500.0
                 qrContent = selectedNgo.website
                 qrMyDonation = 0.0
-                qrError = "No campaign progress record found. Please configure campaign details."
-            } else {
-                qrRaisedAmount = activeCampaign.raised_amount
-                qrGoalAmount = if (activeCampaign.goal_amount > 0.0) activeCampaign.goal_amount else 500.0
-                qrContent = activeCampaign.qr_content.ifBlank { selectedNgo.website }
 
-                // Calculate user's personal donations strictly within this active campaign's timeframe
-                val currentUserId = loggedInEmail.trim().lowercase()
-                qrMyDonation = if (currentUserId.isBlank()) {
-                    0.0
-                } else {
-                    withContext(Dispatchers.IO) {
-                        val campaignStart = activeCampaign.createdAt
-                        val myDonations = SupabaseClient.client
-                            .postgrest.from(DbTables.DONATIONS)
-                            .select {
-                                filter {
-                                    eq("ngo_id", ngoId)
-                                    eq("donor_id", currentUserId)
-                                    eq("status", Statuses.Donation.CONFIRMED)
-                                    // Only count donations made since this campaign started
-                                    if (!campaignStart.isNullOrBlank()) {
-                                        gte("created_at", campaignStart)
-                                    }
-                                }
-                            }
-                            .decodeList<Donation>()
+                qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
+                qrSessionMyDonations[ngoId] = qrMyDonation
+                qrSessionGoalAmounts[ngoId] = qrGoalAmount
+                qrSessionContents[ngoId] = qrContent
+                qrLoadedNgoIds.add(ngoId)
 
-                        myDonations.sumOf { it.amount }
-                    }
-                }
+                qrError = "Supabase unavailable. Please configure campaign details."
+            } finally {
+                qrIsLoading = false
             }
-
-            // ===================================================
-            // SAVE INITIAL RESULT INTO SESSION
-            // ===================================================
-            qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
-            qrSessionMyDonations[ngoId] = qrMyDonation
-            qrSessionGoalAmounts[ngoId] = qrGoalAmount
-            qrSessionContents[ngoId] = qrContent
-            qrLoadedNgoIds.add(ngoId)
-
-        } catch (e: Exception) {
-            Log.e("MainViewModel", "Failed to load fundraising progress", e)
-
-            qrRaisedAmount = 0.0
-            qrGoalAmount = 500.0
-            qrContent = selectedNgo.website
-            qrMyDonation = 0.0
-
-            qrSessionRaisedAmounts[ngoId] = qrRaisedAmount
-            qrSessionMyDonations[ngoId] = qrMyDonation
-            qrSessionGoalAmounts[ngoId] = qrGoalAmount
-            qrSessionContents[ngoId] = qrContent
-            qrLoadedNgoIds.add(ngoId)
-
-            qrError = "Supabase unavailable. Please configure campaign details."
-        } finally {
-            qrIsLoading = false
         }
     }
-}
 
 
 
@@ -1676,7 +1636,7 @@ fun loadFundraisingProgress(
                 }
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Sheets API error", e)
-                
+
                 if (e is com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException) {
                     Log.d("MainViewModel", "User action required for Sheets API")
                     _authIntent.value = e.intent
@@ -1986,7 +1946,7 @@ fun loadFundraisingProgress(
     private fun isoToEpochMillis(iso: String?): Long =
         try {
             if (iso.isNullOrBlank()) System.currentTimeMillis()
-            else Instant.parse(iso).toEpochMilli()
+            else java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
         } catch (_: Exception) {
             System.currentTimeMillis()
         }
@@ -2000,90 +1960,88 @@ fun loadFundraisingProgress(
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
-            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
-            try {
-                KindlyUtils.ensureUserRow(userId, loggedInDisplayName)
+        viewModelScope.launch {
+            socialMutex.withLock {
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+                try {
+                    val remotePosts = KindlyModuleGateway.json.decodeFromString<List<SocialPostDto>>(
+                        KindlyModuleGateway.call(userId, "social_list"))
 
-                val remotePosts = SupabaseClient.client.postgrest
-                    .from(DbTables.SOCIAL_POSTS)
-                    .select {
-                        filter {
-                            eq("user_id", userId)
-                        }
-                        order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
+                    val ngoLookup = ngos.associateBy { it.id }
+
+                    val mapped = remotePosts.map { remote ->
+                        val matchedNgo = ngoLookup[remote.ngoId]
+                        SocialDraft(
+                            id = remote.postId,
+                            platform = remote.platform,
+                            text = remote.caption,
+                            isPosted = remote.status.equals("posted", ignoreCase = true),
+                            ngoId = remote.ngoId,
+                            ngoName = matchedNgo?.name ?: selectedNgo.name,
+                            posterPath = posterPrefs.getString("poster_${userId}_${remote.postId}", "").orEmpty(),
+                            createdAt = isoToEpochMillis(remote.createdAt),
+                            updatedAt = isoToEpochMillis(remote.updatedAt),
+                            postedAt = remote.postedAt?.let { isoToEpochMillis(it) }
+                        )
                     }
-                    .decodeList<SocialPostDto>()
 
-                val ngoLookup = ngos.associateBy { it.id }
-
-                val mapped = remotePosts.map { remote ->
-                    val matchedNgo = ngoLookup[remote.ngoId]
-                    SocialDraft(
-                        id = remote.postId,
-                        platform = remote.platform,
-                        text = remote.caption,
-                        isPosted = remote.status.equals("posted", ignoreCase = true),
-                        ngoId = remote.ngoId,
-                        ngoName = matchedNgo?.name ?: selectedNgo.name,
-                        posterPath = remote.posterUrl ?: "",
-                        createdAt = isoToEpochMillis(remote.createdAt),
-                        updatedAt = isoToEpochMillis(remote.updatedAt),
-                        postedAt = remote.postedAt?.let { isoToEpochMillis(it) }
-                    )
+                    withContext(Dispatchers.Main) {
+                        if (isLoggedIn && loggedInEmail == userId) {
+                            socialDrafts.clear()
+                            socialDrafts.addAll(mapped)
+                        }
+                    }
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+                } catch (e: Exception) {
+                    Log.e("SOCIAL", "Failed to load posts from Supabase", e)
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
                 }
-
-                withContext(Dispatchers.Main) {
-                    socialDrafts.clear()
-                    socialDrafts.addAll(mapped)
-                }
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
-            } catch (e: Exception) {
-                Log.e("SOCIAL", "Failed to load posts from Supabase", e)
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
             }
         }
     }
 
     // Helper: Upsert a single draft directly to Supabase
-    private fun upsertSocialPostToSupabase(draft: SocialDraft) {
+    private fun upsertSocialPostToSupabase(draft: SocialDraft, notifyPosted: Boolean = false) {
         val userId = KindlyUtils.currentUserUid()
         if (userId.isBlank() || userId == "anonymous_user") {
             _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.DISABLED)
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
-            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
-            try {
-                KindlyUtils.ensureUserRow(userId, loggedInDisplayName)
+        viewModelScope.launch {
+            socialMutex.withLock {
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+                try {
+                    val createdIso = epochMillisToIso(draft.createdAt)
+                    val updatedIso = epochMillisToIso(maxOf(draft.updatedAt, draft.createdAt))
+                    val postedIso = draft.postedAt?.let { epochMillisToIso(maxOf(it, draft.createdAt)) }
 
-                val createdIso = epochMillisToIso(draft.createdAt)
-                val updatedIso = epochMillisToIso(maxOf(draft.updatedAt, draft.createdAt))
-                val postedIso = draft.postedAt?.let { epochMillisToIso(maxOf(it, draft.createdAt)) }
+                    val payload = SocialPostDto(
+                        postId = draft.id,
+                        userId = userId,
+                        ngoId = draft.ngoId.ifBlank { selectedNgo.id },
+                        platform = draft.platform.ifBlank { "INSTAGRAM" },
+                        caption = draft.text,
+                        posterUrl = null,
+                        status = if (draft.isPosted) "posted" else "draft",
+                        createdAt = createdIso,
+                        updatedAt = updatedIso,
+                        postedAt = postedIso
+                    )
 
-                val payload = SocialPostDto(
-                    postId = draft.id,
-                    userId = userId,
-                    ngoId = draft.ngoId.ifBlank { selectedNgo.id },
-                    platform = draft.platform.ifBlank { "INSTAGRAM" },
-                    caption = draft.text,
-                    posterUrl = draft.posterPath.ifBlank { null },
-                    status = if (draft.isPosted) "posted" else "draft",
-                    createdAt = createdIso,
-                    updatedAt = updatedIso,
-                    postedAt = postedIso
-                )
-
-                SupabaseClient.client.postgrest
-                    .from(DbTables.SOCIAL_POSTS)
-                    .upsert(payload) {
+                    KindlyModuleGateway.call(userId, "social_save",
+                        KindlyModuleGateway.json.encodeToJsonElement(payload).jsonObject)
+                    if (notifyPosted && isLoggedIn && loggedInEmail == userId) {
+                        addFeedNotification("SHARED A POST ON ${draft.platform.uppercase()}", NotificationEventType.SOCIAL_MEDIA)
                     }
 
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
-            } catch (e: Exception) {
-                Log.e("SOCIAL", "Failed to upsert post ${draft.id} to Supabase", e)
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+                } catch (e: Exception) {
+                    Log.e("SOCIAL", "Failed to upsert post ${draft.id} to Supabase", e)
+                    databaseError(e)
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+                    if (loggedInEmail == userId) loadSocialDrafts()
+                }
             }
         }
     }
@@ -2105,6 +2063,7 @@ fun loadFundraisingProgress(
             isPosted = false
         )
 
+        posterPrefs.edit().putString("poster_${loggedInEmail}_${draft.id}", posterPath).apply()
         socialDrafts.add(0, draft)
         upsertSocialPostToSupabase(draft)
 
@@ -2158,61 +2117,57 @@ fun loadFundraisingProgress(
                 postedAt = now
             )
             socialDrafts[index] = updated
-            upsertSocialPostToSupabase(updated)
-
-            addFeedNotification(
-                message = "SHARED A POST ON ${draft.platform.uppercase()}",
-                eventType = NotificationEventType.SOCIAL_MEDIA
-            )
+            upsertSocialPostToSupabase(updated, notifyPosted = true)
         }
     }
 
     // DELETE: Remove draft from Supabase and delete its local poster file
     fun deleteSocialDraft(id: String): Boolean {
         val draft = getSocialDraft(id) ?: return false
-
-        if (draft.posterPath.isNotBlank()) {
-            try {
-                val folder = File(
-                    getApplication<Application>().filesDir,
-                    "social_posters"
-                ).canonicalFile
-
-                val poster = File(draft.posterPath).canonicalFile
-
-                if (poster.parentFile == folder && poster.exists()) {
-                    poster.delete()
-                }
-            } catch (e: Exception) {
-                Log.e("SOCIAL", "Failed to delete poster file", e)
-            }
-        }
+        val owner = loggedInEmail.trim().lowercase()
+        if (!KindlyModuleGateway.isActive(owner)) return false
 
         socialDrafts.removeAll { it.id == id }
 
-        viewModelScope.launch(Dispatchers.IO) {
-            _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
-            try {
-                SupabaseClient.client.postgrest
-                    .from(DbTables.SOCIAL_POSTS)
-                    .delete {
-                        filter {
-                            eq("post_id", id)
+        viewModelScope.launch {
+            socialMutex.withLock {
+                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCING)
+                try {
+                    KindlyModuleGateway.call(owner, "social_delete", buildJsonObject { put("post_id", id) })
+                    posterPrefs.edit().remove("poster_${owner}_$id").apply()
+                    if (draft.posterPath.isNotBlank()) {
+                        try {
+                            val folder = File(
+                                getApplication<Application>().filesDir,
+                                "social_posters"
+                            ).canonicalFile
+
+                            val poster = File(draft.posterPath).canonicalFile
+
+                            if (poster.parentFile == folder && poster.exists()) {
+                                poster.delete()
+                            }
+                        } catch (e: Exception) {
+                            Log.e("SOCIAL", "Failed to delete poster file", e)
                         }
                     }
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
-            } catch (e: Exception) {
-                Log.e("SOCIAL", "Failed to delete post $id from Supabase", e)
-                _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+                    if (isLoggedIn && loggedInEmail == owner) {
+                        addFeedNotification(
+                            message = "SOCIAL POST DELETED\n" +
+                                    "${draft.platform} post for ${draft.ngoName} " +
+                                    "has been deleted.",
+                            eventType = NotificationEventType.SOCIAL_MEDIA
+                        )
+                    }
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.SYNCED)
+                } catch (e: Exception) {
+                    Log.e("SOCIAL", "Failed to delete post $id from Supabase", e)
+                    databaseError(e)
+                    _socialSyncState.value = SocialSyncState(status = SocialSyncStatus.ERROR)
+                    if (loggedInEmail == owner) loadSocialDrafts()
+                }
             }
         }
-
-        addFeedNotification(
-            message = "SOCIAL POST DELETED\n" +
-                    "${draft.platform} post for ${draft.ngoName} " +
-                    "has been deleted.",
-            eventType = NotificationEventType.SOCIAL_MEDIA
-        )
 
         return true
     }
@@ -2394,7 +2349,5 @@ fun loadFundraisingProgress(
     }
     init {
         loadLoginState()
-        loadFeedItems()
-        loadSocialDrafts()
     }
 }
